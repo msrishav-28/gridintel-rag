@@ -15,6 +15,16 @@
 | Medium | Settings are read and saved as preferences but provider/model, browser and vision execution paths consult process configuration. The settings screen can indicate success with no effect on subsequent work. | Change each advertised setting, reload, and verify its documented effect in the next operation. |
 | Medium | Build-time TypeScript checks include only `src`. ESLint is missing. No tracked application test suite or CI workflow was identified. Dashboard defaults can display zero counts during a failed fetch. | Add separate Convex validation, reliable lint, failure-state UI tests and CI evidence. |
 
+## Functional trace after owner feedback
+
+The owner reports all features failed in use. No historical logs or failed input were supplied. The source trace identifies multiple independent breaks that could produce that experience.
+
+| User action | Evidence from the current revision | Status |
+|---|---|---|
+| Upload a file and watch it finish | File uploads construct document and job arguments with optional fields explicitly set to Python None. The corresponding Convex validators permit absent values or the declared type. The backend suppresses database errors, so a file can be accepted without a job to poll. The screen starts polling in an unobserved promise. A polling error exits before it replaces the pending status. See `convex_service.py` methods create_document and create_job, `convex/documents.ts`, `convex/jobs.ts` and `KnowledgeBase.tsx:45`. | Contract mismatch established by source comparison. Actual upload and job completion unverified. |
+| Reopen a conversation | Each user message supplies citations, provider and duration as None by default to a mutation expecting optional typed values. A write failure can be swallowed before an optimistic exchange is displayed. See `convex_service.py` append_message, `convex/chat.ts` appendMessage and `chatStore.ts` sendMessage. | Source-level failure path. No persistent conversation demonstrated. |
+| Ask a question after restart | LanceDB initialization drops and recreates the active table if the stored vector dimension differs. A startup can succeed with an empty search index while Convex still lists documents. See `vector_store.py` initialize. | Conditional data-loss risk, not an observed historical event. Require a preservation test before using existing indexes. |
+
 ## Baseline
 
 | Check run | Observed result |

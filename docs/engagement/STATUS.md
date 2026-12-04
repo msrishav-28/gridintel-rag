@@ -19,6 +19,14 @@ POWERGRID SmartOps is a research assistant for people looking up grid operations
 
 The storage split has a practical purpose. Convex holds originals and application records. LanceDB serves similarity searches. Keeping both avoids rewriting ingestion and retrieval before there is evidence of a scale or cost problem. No replacement platform is proposed. Reassess only if a measured requirement exceeds the current design, with a side-by-side cost, reliability and transition case.
 
+## Functional baseline and first milestone
+
+The owner reports that none of the features worked in their use of the project. No feature has a demonstrated end-to-end pass in this audit. Treat the product as nonfunctional for planning purposes. The frontend compilation result measures buildability only.
+
+The first implementation milestone is a working question answered from one uploaded synthetic PDF in a private test environment. Start the browser, API, real Convex test backend and persistent LanceDB from a clean checkout. Upload a two-page manual containing a distinctive fact on page two. Verify the file can be read back, the job finishes, the library lists the document after refresh and its indexed text contains that fact. Ask for the fact in the browser, confirm the returned answer and page-two citation against the PDF, then reload and reopen the saved exchange. Ask about an absent fact and verify the assistant acknowledges insufficient evidence. Record the first failing boundary, its error, and the observed result after each repair. Local diagnosis can proceed independently of the final sharing model. Access controls remain a release gate.
+
+After that milestone, prove each remaining advertised capability separately: TXT and Word ingestion, scanned pages and diagrams, public web sources, catalog imports, dashboard counts, settings that change the next operation, provider outages, deletion and index recovery. Record format-specific results. A successful text PDF provides no evidence about OCR, web extraction or vision.
+
 ## Delivery order and acceptance
 
 1. **Set the access rules.** Proposed first release assumption is one invited team with a shared library, personal chats and administrator-only library management and configuration. Confirm the intended sharing rules before implementing them. Privately identify and retire any still-valid historical credentials with owner approval. Remove privileged values from browser configuration. Require identity and role checks in FastAPI and Convex. Pass permission tests with two users and one administrator across reads, downloads, writes and search results.
