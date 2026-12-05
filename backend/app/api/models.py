@@ -13,7 +13,7 @@ SourceType = Literal["pdf", "docx", "txt", "webpage"]
 
 
 class RAGFilters(BaseModel):
-    doc_ids: list[str] = Field(default_factory=list)
+    doc_ids: list[str] = Field(default_factory=list, max_length=100)
     source_type: SourceType | None = None
 
 
@@ -66,12 +66,12 @@ class JobResponse(BaseModel):
 
 
 class SettingsRequest(BaseModel):
-    llmProvider: str | None = None
+    llmProvider: Literal["local", "gemini", "groq", "huggingface"] | None = None
     llmModel: str | None = None
     embeddingModel: str | None = None
     enableVision: bool | None = None
     enableBrowserIngestion: bool | None = None
-    systemPromptOverride: str | None = None
+    systemPromptOverride: str | None = Field(None, max_length=4000)
 
 
 class ReindexResponse(BaseModel):

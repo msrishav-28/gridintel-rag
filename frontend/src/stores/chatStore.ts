@@ -100,6 +100,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     set({ currentSessionId: id, isLoading: true, error: null })
     try {
       const records = await getChatMessages(id)
+      if (get().currentSessionId !== id) return
       set({
         messages: records.map(normalizeMessage),
         isLoading: false,
@@ -115,7 +116,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     let sessionId = get().currentSessionId
     if (!sessionId) {
-      sessionId = await get().createSession()
+      try { sessionId = await get().createSession() } catch (error) {
+        set({ error: errorToMessage(error) })
+        return
+      }
     }
 
     const optimistic: Message = {
@@ -142,12 +146,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         llmProvider: response.llm_provider,
         durationMs: response.duration_ms,
       }
+      if (get().currentSessionId !== sessionId) return
       set((state) => ({
         messages: [...state.messages, assistant],
         currentSessionId: response.session_id,
         isLoading: false,
       }))
-      void get().loadSessions()
+      void get().loadSessions().catch(() => set({ error: "Could not refresh conversation list." }))
     } catch (error) {
       set((state) => ({
         messages: state.messages.filter((message) => message.id !== optimistic.id),

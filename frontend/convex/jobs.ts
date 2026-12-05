@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation as mutation, internalQuery as query } from "./_generated/server";
 import { v } from "convex/values";
 
 // CODEX-FIX: track ingestion jobs in Convex so uploads can be polled across restarts.
@@ -55,5 +55,15 @@ export const getJob = query({
       .query("ingestionJobs")
       .withIndex("by_job_id", (q) => q.eq("jobId", args.jobId))
       .unique();
+  },
+});
+
+export const unfinished = query({
+  args: {},
+  handler: async (ctx) => {
+    const jobs = await Promise.all((["pending", "processing"] as const).map(status =>
+      ctx.db.query("ingestionJobs").withIndex("by_status", q => q.eq("status", status)).collect()
+    ));
+    return jobs.flat();
   },
 });

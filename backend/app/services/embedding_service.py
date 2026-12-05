@@ -1,5 +1,5 @@
 """
-embedding_service.py - BGE-M3 dense + sparse embeddings.
+embedding_service.py - BGE-M3 dense embeddings.
 
 Lazy-loads on first use. Thread-safe singleton.
 """
@@ -9,7 +9,6 @@ Lazy-loads on first use. Thread-safe singleton.
 import asyncio
 import logging
 import threading
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -32,16 +31,16 @@ class EmbeddingService:
                 return
             logger.info("Loading BGE-M3 embedding model")
             import time
-            from FlagEmbedding import BGEM3FlagModel
+            from transformers import AutoModel, AutoTokenizer
             from app.core.config import get_settings
 
             started = time.time()
-            device = get_settings().EMBEDDING_DEVICE
-            self._model = BGEM3FlagModel(
-                get_settings().EMBEDDING_MODEL,
-                use_fp16=(device != "cpu"),
-                device=device,
-            )
+            settings = get_settings()
+            device = settings.EMBEDDING_DEVICE
+            name = settings.EMBEDDING_MODEL
+            revision = "5617a9f61b028005a4858fdac845db406aefb181" if name == "BAAI/bge-m3" else None
+            self._tokenizer = AutoTokenizer.from_pretrained(name, revision=revision)
+            self._model = AutoModel.from_pretrained(name, revision=revision).to(device).eval()
             logger.info(
                 "BGE-M3 embedding model loaded in %.1fs on %s",
                 time.time() - started,
@@ -58,31 +57,17 @@ class EmbeddingService:
         batch_size = 32
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
-            out = self._model.encode(
-                batch,
-                batch_size=len(batch),
-                max_length=512,
-                return_dense=True,
-                return_sparse=False,
-                return_colbert_vecs=False,
-            )
-            all_vectors.extend(out["dense_vecs"].tolist())
+            import torch
+
+            inputs = self._tokenizer(batch, padding=True, truncation=True, max_length=512,
+                                     return_tensors="pt").to(self._model.device)
+            with torch.inference_mode():
+                cls = self._model(**inputs).last_hidden_state[:, 0]
+                all_vectors.extend(torch.nn.functional.normalize(cls, dim=1).cpu().tolist())
         return all_vectors
 
-    def encode_query(self, query: str) -> tuple[list[float], dict[str, Any]]:
-        """Returns (dense_vector, sparse_weights_dict) for hybrid search."""
-        self._ensure_loaded()
-        out = self._model.encode(
-            [query],
-            batch_size=1,
-            max_length=512,
-            return_dense=True,
-            return_sparse=True,
-            return_colbert_vecs=False,
-        )
-        dense = out["dense_vecs"][0].tolist()
-        sparse = out["lexical_weights"][0]
-        return dense, sparse
+    def encode_query(self, query: str) -> list[float]:
+        return self.encode_dense([query])[0]
 
     async def async_encode_dense(self, texts: list[str]) -> list[list[float]]:
         return await asyncio.to_thread(self.encode_dense, texts)

@@ -33,6 +33,8 @@ BACKEND_DIR = REPO_ROOT / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.services.public_web import fetch_public
+from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
 from app.services.convex_service import get_convex_service
 from app.services.document_processor import get_document_processor
@@ -71,7 +73,6 @@ class CatalogIngestionRunner:
         self.existing_source_urls: Set[str] = set()
         self.existing_hashes: Set[str] = set()
         self.http_timeout = httpx.Timeout(timeout=25.0, connect=10.0, read=20.0)
-        self.verify_tls = not args.allow_insecure_tls
 
     def _resolve_report_path(self, report_path: str) -> Path:
         if report_path:
@@ -147,7 +148,7 @@ class CatalogIngestionRunner:
 
     async def _discover_pdf_links(self, client: httpx.AsyncClient, page_url: str) -> List[str]:
         try:
-            response = await client.get(page_url, follow_redirects=True)
+            response = await fetch_public(page_url)
             response.raise_for_status()
         except Exception as e:
             # CODEX-FIX: stdlib logger does not accept structlog-style keyword fields.
@@ -246,8 +247,6 @@ class CatalogIngestionRunner:
     ) -> str | None:
         """Store downloaded catalog files in Convex so reindex can rebuild LanceDB."""
         convex = get_convex_service()
-        if not convex.enabled:
-            return None
 
         upload_url = await convex.generate_upload_url()
         if not upload_url:
@@ -272,7 +271,7 @@ class CatalogIngestionRunner:
         url: str,
     ) -> Dict[str, Any]:
         source_id = source.get("id", "unknown")
-        response = await client.get(url, follow_redirects=True)
+        response = await fetch_public(url, limit=get_settings().MAX_UPLOAD_SIZE_MB * 1024 * 1024)
         response.raise_for_status()
 
         file_bytes = response.content
@@ -293,7 +292,8 @@ class CatalogIngestionRunner:
         storage_id = await self._store_file_in_convex(client, file_bytes, filename, content_type)
 
         convex = get_convex_service()
-        await convex.create_document(
+        created = await convex.create_document(
+            job_id=job_id,
             doc_id=doc_id,
             name=filename,
             source_type="pdf",
@@ -302,7 +302,8 @@ class CatalogIngestionRunner:
             file_size_bytes=len(file_bytes),
             sha256=sha256,
         )
-        await convex.create_job(job_id=job_id, source_type="pdf", doc_id=doc_id, source_url=url)
+        if not created:
+            return {"status": "skipped", "source_id": source_id, "url": url, "reason": "duplicate"}
 
         result = await get_document_processor().ingest_file(
             file_bytes=file_bytes,
@@ -376,12 +377,12 @@ class CatalogIngestionRunner:
 
         try:
             await convex.create_document(
+                job_id=job_id,
                 doc_id=doc_id,
                 name=title,
                 source_type="webpage",
                 source_url=url,
             )
-            await convex.create_job(job_id=job_id, source_type="webpage", doc_id=doc_id, source_url=url)
             result = await ingest_url(url, doc_id, job_id)
         except Exception as e:
             return {
@@ -438,7 +439,6 @@ class CatalogIngestionRunner:
                 "source_types": self.args.source_types,
                 "max_urls_per_source": self.args.max_urls_per_source,
                 "max_pdf_links_per_page": self.args.max_pdf_links_per_page,
-                "allow_insecure_tls": self.args.allow_insecure_tls,
             },
             "totals": {
                 "sources_selected": len(selected_sources),
@@ -452,7 +452,7 @@ class CatalogIngestionRunner:
             "sources": [],
         }
 
-        async with httpx.AsyncClient(timeout=self.http_timeout, verify=self.verify_tls) as client:
+        async with httpx.AsyncClient(timeout=self.http_timeout) as client:
             for source in selected_sources:
                 source_id = source.get("id", "unknown")
                 source_type = source.get("source_type", "unknown")
@@ -560,14 +560,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--report-path",
         default="",
         help="Optional custom path for output report JSON.",
-    )
-    parser.add_argument(
-        "--allow-insecure-tls",
-        action="store_true",
-        help=(
-            "Disable TLS certificate verification for external fetches in this script only. "
-            "Use only if required for sources with certificate-chain issues."
-        ),
     )
     return parser
 

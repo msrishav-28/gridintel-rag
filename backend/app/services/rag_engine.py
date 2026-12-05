@@ -10,12 +10,15 @@ import logging
 import re
 import threading
 import time
+from fastapi import HTTPException
 from typing import Any
 
-from app.core.exceptions import RAGQueryError
+from app.core.config import get_settings
+from app.services.local_reader import local_reader
+from app.core.exceptions import RAGQueryError, ServiceUnavailableError
 from app.services.convex_service import get_convex_service
 from app.services.embedding_service import get_embedding_service
-from app.services.llm_service import get_llm_service
+from app.services.llm_service import get_llm_service, query_preferences
 from app.services.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
@@ -52,18 +55,25 @@ class CrossEncoderReranker:
             if self._model is not None:
                 return
             logger.info("Loading reranker model %s", self.MODEL_NAME)
-            from sentence_transformers import CrossEncoder
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-            self._model = CrossEncoder(self.MODEL_NAME)
+            path = get_settings().RERANKER_PATH
+            name = path or self.MODEL_NAME
+            revision = None if path else "c5ee24cb16019beea0893ab7796b1df96625c6b8"
+            self._tokenizer = AutoTokenizer.from_pretrained(name, revision=revision)
+            self._model = AutoModelForSequenceClassification.from_pretrained(name, revision=revision).eval()
 
     def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
         if not pairs:
             return []
+        import torch
+
         self._load()
-        scores = self._model.predict(pairs)
-        if hasattr(scores, "tolist"):
-            return [float(score) for score in scores.tolist()]
-        return [float(score) for score in scores]
+        questions, passages = zip(*pairs)
+        inputs = self._tokenizer(list(questions), list(passages), padding=True, truncation=True,
+                                 max_length=512, return_tensors="pt")
+        with torch.inference_mode():
+            return self._model(**inputs).logits.flatten().tolist()
 
     async def async_predict(self, pairs: list[tuple[str, str]]) -> list[float]:
         return await asyncio.to_thread(self.predict, pairs)
@@ -91,13 +101,16 @@ class RAGEngine:
         started = time.time()
         convex = get_convex_service()
 
+        preferences = await convex.get_settings() or {}
+        token = query_preferences.set(preferences)
         try:
             history = []
             if session_id:
                 history = await convex.get_last_n_messages(session_id, 6)
                 history = list(reversed(history))
 
-            rewrites = await self._rewrite_queries(query, history)
+            selected = preferences.get('llmProvider') or get_settings().DEFAULT_LLM_PROVIDER
+            rewrites = [] if selected == 'local' else await self._rewrite_queries(query, history)
             search_queries = self._dedupe_queries([query, *rewrites])[:4]
             where = self._build_filter_clause(filters)
 
@@ -117,24 +130,27 @@ class RAGEngine:
                 f"User question: {query}"
             )
 
-            answer, provider = await get_llm_service().complete(
-                [{"role": "user", "content": user_prompt}],
-                system=SYSTEM_PROMPT,
-            )
+            insufficient = "I couldn't find enough information in the knowledge base to answer this question."
+            answer, provider = insufficient, "retrieval"
+            if top_5:
+                try:
+                    answer, provider = await get_llm_service().complete(
+                        [{"role": "user", "content": user_prompt}],
+                        system=SYSTEM_PROMPT + "\n" + (preferences.get("systemPromptOverride") or ""),
+                    )
+                except ServiceUnavailableError:
+                    span, top_5 = await asyncio.to_thread(local_reader.answer, query, top_5)
+                    answer = span or insufficient
+                    provider = "local:" + local_reader.model_id
+            if answer.strip() == insufficient:
+                top_5 = []
 
+            get_llm_service().last_provider = provider
             citations = self._build_citations(top_5)
             duration_ms = round((time.time() - started) * 1000)
 
             if session_id:
-                await convex.append_message(session_id, "user", query)
-                await convex.append_message(
-                    session_id,
-                    "assistant",
-                    answer,
-                    citations=citations,
-                    llm_provider=provider,
-                    duration_ms=duration_ms,
-                )
+                await convex.save_exchange(session_id, query, answer, citations, provider, duration_ms)
 
             return {
                 "answer": answer,
@@ -143,9 +159,13 @@ class RAGEngine:
                 "duration_ms": duration_ms,
             }
 
+        except (ServiceUnavailableError, HTTPException):
+            raise
         except Exception as exc:
             logger.error("RAG query failed: %s", exc, exc_info=True)
-            raise RAGQueryError(f"Query failed: {exc}", query=query) from exc
+            raise RAGQueryError("Query processing failed.") from exc
+        finally:
+            query_preferences.reset(token)
 
     async def _rewrite_queries(self, query: str, history: list[dict[str, Any]]) -> list[str]:
         prompt = (
@@ -197,7 +217,7 @@ class RAGEngine:
         candidates: dict[str, dict[str, Any]] = {}
 
         for search_query in search_queries:
-            dense_vec, _sparse = await embedder.async_encode_query(search_query)
+            dense_vec = await embedder.async_encode_query(search_query)
             rows = await store.hybrid_search(search_query, dense_vec, top_k=20, where=where)
             for row in rows:
                 chunk_id = row.get("chunk_id")
@@ -277,7 +297,7 @@ class RAGEngine:
         clauses: list[str] = []
 
         if doc_ids:
-            escaped = ", ".join(repr(str(doc_id)) for doc_id in doc_ids)
+            escaped = ", ".join("\x27" + self._escape_lancedb_literal(str(doc_id)) + "\x27" for doc_id in doc_ids)
             clauses.append(f"doc_id IN ({escaped})")
 
         if source_type:

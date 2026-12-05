@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation as mutation, internalQuery as query } from "./_generated/server";
 import { v } from "convex/values";
 
 // CODEX-FIX: expose document metadata and Convex File Storage operations for backend ingestion.
@@ -21,13 +21,27 @@ export const createDocument = mutation({
     ),
     sourceUrl: v.optional(v.string()),
     storageId: v.optional(v.id("_storage")),
+    jobId: v.optional(v.string()),
     fileSizeBytes: v.optional(v.number()),
+    indicOcr: v.optional(v.boolean()),
     sha256: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
+    const { jobId, ...document } = args;
+    if (document.sha256 && jobId) {
+      const existing = await ctx.db.query("documents").withIndex("by_sha256", q => q.eq("sha256", document.sha256)).first();
+      if (existing) {
+        if (document.storageId) await ctx.storage.delete(document.storageId);
+        return null;
+      }
+    }
+    if (jobId) {
+      await ctx.db.insert("ingestionJobs", { jobId, docId: document.docId, sourceType: document.sourceType,
+        sourceUrl: document.sourceUrl, status: "pending", createdAt: now, updatedAt: now });
+    }
     return await ctx.db.insert("documents", {
-      ...args,
+      ...document,
       ingestionStatus: "pending",
       createdAt: now,
       updatedAt: now,

@@ -11,7 +11,8 @@ export default defineSchema({
     userId: v.optional(v.string()),
   })
     .index("by_updated", ["updatedAt"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_user_updated", ["userId", "updatedAt"]),
 
   chatMessages: defineTable({
     sessionId: v.id("chatSessions"),
@@ -51,6 +52,7 @@ export default defineSchema({
     fileSizeBytes: v.optional(v.number()),
     chunkCount: v.optional(v.number()),
     imageCount: v.optional(v.number()),
+    indicOcr: v.optional(v.boolean()),
     sha256: v.optional(v.string()),
     ingestionStatus: v.union(
       v.literal("pending"),

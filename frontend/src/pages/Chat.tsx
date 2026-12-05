@@ -33,11 +33,9 @@ const Chat = () => {
       const latest = useChatStore.getState().sessions[0]
       if (latest) {
         await setCurrentSession(latest.id)
-      } else {
-        await createSession()
       }
     }
-    void boot()
+    void boot().catch(() => useChatStore.setState({ error: "Conversation history could not be loaded." }))
   }, [createSession, loadSessions, setCurrentSession])
 
   useEffect(() => {
@@ -59,7 +57,7 @@ const Chat = () => {
           <h2 className="font-label text-xs font-bold uppercase tracking-widest text-on-surface-variant">Sessions</h2>
           <button
             type="button"
-            onClick={() => void createSession()}
+            onClick={() => void createSession().catch(() => useChatStore.setState({ error: "Could not create conversation." }))}
             className="rounded-lg p-2 text-primary hover:bg-surface-container-high"
             title="New chat"
           >
@@ -197,7 +195,7 @@ function MessageBubble({ message }: { message: Message }) {
                   <div className="flex items-center gap-2 text-xs font-bold text-on-surface">
                     {citation.isImageChunk ? <ImageIcon className="h-4 w-4 text-primary" /> : <FileText className="h-4 w-4 text-primary" />}
                     <span className="truncate">{citation.docName}</span>
-                    <span className="ml-auto text-on-surface-variant">{citation.pageNumber ?? 'web'}</span>
+                    <span className="ml-auto text-on-surface-variant">{citation.pageNumber ? 'Page ' + citation.pageNumber : 'Source excerpt'}</span>
                   </div>
                   {citation.chunkPreview && (
                     <p className="mt-2 line-clamp-3 text-xs leading-5 text-on-surface-variant">{citation.chunkPreview.slice(0, 200)}</p>

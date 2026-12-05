@@ -43,3 +43,9 @@ Open Knowledge Base and upload the supplied synthetic manual. Wait for completio
 ## Boundaries and unknowns
 
 The owner prefers the existing stack and reports no live use. New spending is assumed to be zero pending a budget decision. Private source material, model-provider permissions, retention, team roles and intended sharing remain to be confirmed before staging with anything sensitive. This audit created local documentation. Implementation, hosted changes and publication require the next charter decision. Details and reproducible baseline results are in [the evidence ledger](LEDGER.md).
+
+## Implementation and staging update
+
+On the updated Python runtime a private staging browser indexed a 200-page digital PDF in 163.4 seconds, retrieved and cited page 200, retained the chat, abstained on an absent fact and enforced reader restrictions. DOCX, text, duplicate handling and deletion passed. Public-web ingestion passed an earlier run. A subsequent connection timeout prompted a validated-address retry change. Twelve backend tests passed, including English scan, column and table fixtures. Frontend build, lint, Convex type checking and dependency advisory scans passed.
+
+Railway and Modal have deployment definitions. Hosted startup, live provider inference, representative long scanned manuals, multi-user load and backup restoration remain release gates. No production deployment was triggered.

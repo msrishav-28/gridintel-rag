@@ -1,13 +1,14 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { ConvexError, v } from "convex/values";
+import { internalMutation as mutation, internalQuery as query } from "./_generated/server";
 
 // CODEX-FIX: persist chat sessions/messages in Convex so history survives backend restarts.
 export const createSession = mutation({
-  args: { title: v.optional(v.string()) },
+  args: { userId: v.string(), title: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const now = Date.now();
     return await ctx.db.insert("chatSessions", {
+      userId: args.userId,
       title: args.title ?? "New Chat",
       createdAt: now,
       updatedAt: now,
@@ -17,21 +18,22 @@ export const createSession = mutation({
 });
 
 export const listSessions = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
     return await ctx.db
       .query("chatSessions")
-      .withIndex("by_updated")
+      .withIndex("by_user_updated", (q) => q.eq("userId", args.userId))
       .order("desc")
       .take(50);
   },
 });
 
-export const appendMessage = mutation({
+export const saveExchange = mutation({
   args: {
+    userId: v.string(),
     sessionId: v.id("chatSessions"),
-    role: v.union(v.literal("user"), v.literal("assistant")),
-    content: v.string(),
+    question: v.string(),
+    answer: v.string(),
     citations: v.optional(
       v.array(
         v.object({
@@ -45,36 +47,30 @@ export const appendMessage = mutation({
         }),
       ),
     ),
-    llmProvider: v.optional(v.string()),
-    durationMs: v.optional(v.number()),
+    llmProvider: v.string(),
+    durationMs: v.number(),
   },
   handler: async (ctx, args) => {
-    const now = Date.now();
-    const msgId = await ctx.db.insert("chatMessages", {
-      ...args,
-      createdAt: now,
-    });
     const session = await ctx.db.get(args.sessionId);
-    if (session) {
-      await ctx.db.patch(args.sessionId, {
-        updatedAt: now,
-        messageCount: (session.messageCount ?? 0) + 1,
-        title:
-          args.role === "user" && session.messageCount === 0
-            ? args.content.slice(0, 60)
-            : session.title,
-      });
-    }
-    return msgId;
+    if (!session || session.userId !== args.userId) throw new ConvexError("SESSION_UNAVAILABLE");
+    const now = Date.now();
+    const sessionId = session._id;
+    await ctx.db.insert("chatMessages", { sessionId, role: "user", content: args.question, createdAt: now });
+    await ctx.db.insert("chatMessages", { sessionId, role: "assistant", content: args.answer, createdAt: now,
+      citations: args.citations, llmProvider: args.llmProvider, durationMs: args.durationMs });
+    await ctx.db.patch(sessionId, { updatedAt: now, messageCount: session.messageCount + 2,
+      title: session.messageCount === 0 ? args.question.slice(0, 60) : session.title });
   },
 });
 
 export const getMessages = query({
   args: {
-    sessionId: v.id("chatSessions"),
+    userId: v.string(), sessionId: v.id("chatSessions"),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
+    const session = await ctx.db.get(args.sessionId);
+    if (!session || session.userId !== args.userId) throw new ConvexError("SESSION_UNAVAILABLE");
     return await ctx.db
       .query("chatMessages")
       .withIndex("by_session_created", (q) => q.eq("sessionId", args.sessionId))
@@ -84,8 +80,10 @@ export const getMessages = query({
 });
 
 export const getLastNMessages = query({
-  args: { sessionId: v.id("chatSessions"), n: v.number() },
+  args: { userId: v.string(), sessionId: v.id("chatSessions"), n: v.number() },
   handler: async (ctx, args) => {
+    const session = await ctx.db.get(args.sessionId);
+    if (!session || session.userId !== args.userId) throw new ConvexError("SESSION_UNAVAILABLE");
     return await ctx.db
       .query("chatMessages")
       .withIndex("by_session_created", (q) => q.eq("sessionId", args.sessionId))
@@ -95,8 +93,10 @@ export const getLastNMessages = query({
 });
 
 export const deleteSession = mutation({
-  args: { sessionId: v.id("chatSessions") },
+  args: { userId: v.string(), sessionId: v.id("chatSessions") },
   handler: async (ctx, args) => {
+    const session = await ctx.db.get(args.sessionId);
+    if (!session || session.userId !== args.userId) throw new ConvexError("SESSION_UNAVAILABLE");
     const messages = await ctx.db
       .query("chatMessages")
       .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))

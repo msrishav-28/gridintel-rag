@@ -4,7 +4,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -18,7 +23,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
-from app.api.routes import router
+from app.api.routes import router, resume_document
+from app.services.convex_service import get_convex_service
 from app.core.config import get_settings
 from app.core.exceptions import PowergridException, ServiceUnavailableError
 from app.core.logging import setup_logging
@@ -102,8 +108,26 @@ async def lifespan(app: FastAPI):
 
     await get_vector_store().initialize()
     logger.info("LanceDB startup stats: %s", await get_vector_store().get_stats())
-    yield
-    logger.info("POWERGRID SmartOps shutdown complete")
+    convex = get_convex_service()
+    if settings.ENVIRONMENT == "production" and (not convex.enabled or not settings.ACCESS_TOKENS):
+        raise RuntimeError("Production requires private database credentials and invited users")
+    jobs = await convex.unfinished_jobs() if convex.enabled else []
+    documents = {doc["docId"]: doc for doc in await convex.list_documents()} if jobs else {}
+
+    async def recover():
+        for job in jobs:
+            document = documents.get(job.get("docId"))
+            if document:
+                await resume_document(document, job["jobId"])
+            else:
+                await convex.update_job(job["jobId"], status="failed", error_message="Source no longer exists.")
+
+    recovery = asyncio.create_task(recover())
+    try:
+        yield
+    finally:
+        await recovery
+        logger.info("POWERGRID SmartOps shutdown complete")
 
 
 app = FastAPI(
@@ -144,7 +168,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         status_code=422,
         content={
             "detail": "Validation error",
-            "errors": exc.errors(),
+            "errors": [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()],
             "request_id": getattr(request.state, "request_id", None),
         },
     )
@@ -192,11 +216,23 @@ async def general_exception_handler(request: Request, exc: Exception):
 app.include_router(router)
 
 
-@app.get("/")
-async def root() -> dict[str, str]:
+static_dir = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else None
+if static_dir:
+    app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+
+
+@app.get("/", response_model=None)
+async def root():
+    if static_dir:
+        return FileResponse(static_dir / "index.html")
     return {"name": "POWERGRID SmartOps API", "version": "1.0.0", "status": "operational"}
 
 
 @app.get("/ping")
 async def ping() -> dict[str, str]:
     return {"status": "ok"}
+
+
+if static_dir:
+    for page in ("/chat", "/settings", "/knowledge-base"):
+        app.add_api_route(page, root, response_model=None, include_in_schema=False)

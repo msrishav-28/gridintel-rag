@@ -5,10 +5,10 @@ import toast from 'react-hot-toast'
 import { Save, ServerCog } from 'lucide-react'
 import { getHealth, getSettings, saveSettings, type HealthResponse, type Settings as AppSettings } from '../lib/api'
 
-const Settings = () => {
+const Settings = ({ admin }: { admin: boolean }) => {
   const [values, setValues] = useState<AppSettings>({
-    llmProvider: 'gemini',
-    llmModel: 'gemini-2.0-flash',
+    llmProvider: 'local',
+    llmModel: '',
     enableVision: true,
     enableBrowserIngestion: false,
     systemPromptOverride: '',
@@ -34,6 +34,8 @@ const Settings = () => {
     try {
       await saveSettings(values)
       toast.success('Settings saved')
+    } catch {
+      toast.error('Settings could not be saved')
     } finally {
       setIsSaving(false)
     }
@@ -44,17 +46,18 @@ const Settings = () => {
       <header>
         <p className="font-label text-xs font-bold uppercase tracking-widest text-primary">Settings</p>
         <h1 className="mt-1 text-3xl font-bold text-on-surface">Runtime Configuration</h1>
-        <p className="mt-1 text-sm text-on-surface-variant">Provider selection is persisted in Convex and consumed by deployment workflows.</p>
+        <p className="mt-1 text-sm text-on-surface-variant">Changes apply to subsequent questions and ingestion jobs.</p>
       </header>
 
-      <section className="grid gap-4 rounded-lg bg-surface-container-lowest p-5 shadow-sm md:grid-cols-2">
+      <fieldset disabled={!admin} className="grid gap-4 rounded-lg bg-surface-container-lowest p-5 shadow-sm md:grid-cols-2">
         <label className="space-y-2">
           <span className="text-sm font-semibold">LLM Provider</span>
           <select
-            value={values.llmProvider ?? 'gemini'}
-            onChange={(event) => setValues((state) => ({ ...state, llmProvider: event.target.value }))}
+            value={values.llmProvider ?? 'local'}
+            onChange={(event) => setValues((state) => ({ ...state, llmProvider: event.target.value, llmModel: '' }))}
             className="w-full rounded-lg border border-outline-variant bg-white px-3 py-2 text-sm"
           >
+            <option value="local">Local evidence reader</option>
             <option value="gemini">Gemini</option>
             <option value="groq">Groq</option>
             <option value="huggingface">Hugging Face</option>
@@ -64,6 +67,7 @@ const Settings = () => {
         <label className="space-y-2">
           <span className="text-sm font-semibold">LLM Model</span>
           <input
+            disabled={values.llmProvider === 'local'}
             value={values.llmModel ?? ''}
             onChange={(event) => setValues((state) => ({ ...state, llmModel: event.target.value }))}
             className="w-full rounded-lg border border-outline-variant bg-white px-3 py-2 text-sm"
@@ -91,7 +95,7 @@ const Settings = () => {
           />
         </label>
 
-        <div className="md:col-span-2 flex justify-end">
+        {admin && <div className="md:col-span-2 flex justify-end">
           <button
             type="button"
             onClick={() => void save()}
@@ -101,8 +105,8 @@ const Settings = () => {
             <Save className="h-4 w-4" />
             {isSaving ? 'Saving' : 'Save Settings'}
           </button>
-        </div>
-      </section>
+        </div>}
+      </fieldset>
 
       <section className="rounded-lg bg-surface-container-low p-5">
         <div className="mb-4 flex items-center gap-2">
@@ -112,7 +116,7 @@ const Settings = () => {
         <div className="grid gap-3 md:grid-cols-4">
           <Metric label="API" value={health?.status ?? 'unknown'} />
           <Metric label="Convex" value={health?.components.convex?.status ?? 'unknown'} />
-          <Metric label="LanceDB Rows" value={String(health?.components.lancedb?.row_count ?? 0)} />
+          <Metric label="LanceDB Rows" value={String(health?.components.lancedb?.row_count ?? '—')} />
           <Metric label="Last LLM" value={health?.components.llm?.last_provider ?? 'not used'} />
         </div>
       </section>
@@ -124,6 +128,8 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   return (
     <button
       type="button"
+      role="switch"
+      aria-checked={checked}
       onClick={() => onChange(!checked)}
       className="flex items-center justify-between rounded-lg border border-outline-variant bg-white px-4 py-3 text-left"
     >

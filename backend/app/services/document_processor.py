@@ -2,7 +2,7 @@
 document_processor.py - Parse, chunk, embed, and ingest documents into LanceDB.
 
 Parsing tiers:
-  PDF text    -> pymupdf4llm (primary) -> pdfplumber table fallback -> pytesseract OCR
+  PDF text    -> PyMuPDF layout extraction, page-scoped OCR and optional vision
   DOCX        -> python-docx (paragraphs + tables as markdown)
   Webpage     -> web_ingestion.py (separate module)
 """
@@ -12,10 +12,17 @@ Parsing tiers:
 import asyncio
 import hashlib
 import io
+import shutil
+import subprocess
+import tempfile
 import logging
 import uuid
 from dataclasses import dataclass
-from enum import Enum
+from concurrent.futures import ThreadPoolExecutor
+
+import pyarrow as pa
+from app.services.pdf_pages import iter_pages
+from app.services.page_ocr import recognize_page
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -27,10 +34,7 @@ from app.services.vision_service import get_vision_service
 logger = logging.getLogger(__name__)
 
 
-class PDFParseStrategy(str, Enum):
-    FAST = "fast"
-    THOROUGH = "thorough"
-    OCR = "ocr"
+pdf_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-parser")
 
 
 @dataclass
@@ -150,6 +154,7 @@ class DocumentProcessor:
         doc_id: str,
         job_id: str,
         storage_id: str | None = None,
+        indic_ocr: bool = False,
     ) -> dict[str, int | str | None]:
         """
         Main entry point for file ingestion.
@@ -173,58 +178,48 @@ class DocumentProcessor:
             )
 
             if ext == ".pdf":
-                text_md, images = await self._parse_pdf(file_bytes)
-            elif ext in (".docx", ".doc"):
-                text_md, images = await self._parse_docx(file_bytes)
-            elif ext == ".txt":
-                text_md = file_bytes.decode("utf-8", errors="replace")
-                images = []
+                chunk_count, image_count = await self._index_pdf(file_bytes, doc_id, filename, job_id, indic_ocr)
             else:
-                raise ValueError(f"Unsupported file type: {ext}")
-
-            await convex.update_job(job_id, progress_message="Chunking and embedding...")
-            text_chunks = await self._chunk_and_embed(
-                text_md,
-                doc_id,
-                filename,
-                source_type=source_type,
-            )
-
-            image_chunks: list[ChunkRecord] = []
-            if images and self._settings.ENABLE_VISION:
-                await convex.update_job(
-                    job_id,
-                    progress_message=f"Describing {len(images)} images...",
-                    total_chunks=len(text_chunks) + len(images),
-                )
-                image_chunks = await self._process_images(images, doc_id, filename, source_type)
-
-            all_chunks = text_chunks + image_chunks
-            await convex.update_job(job_id, progress_message="Indexing into vector store...")
-            await get_vector_store().add_chunks(all_chunks)
+                if ext in (".docx", ".doc"):
+                    if ext == ".doc":
+                        file_bytes = await asyncio.to_thread(self._convert_legacy_word, file_bytes)
+                    text_md, images = await self._parse_docx(file_bytes)
+                elif ext == ".txt":
+                    text_md, images = file_bytes.decode("utf-8", errors="replace"), []
+                else:
+                    raise ValueError(f"Unsupported file type: {ext}")
+                chunks = await self._chunk_and_embed(text_md, doc_id, filename, source_type)
+                image_chunks = []
+                if images and (await convex.get_settings() or {}).get("enableVision", self._settings.ENABLE_VISION):
+                    image_chunks = await self._process_images(images, doc_id, filename, source_type)
+                chunks.extend(image_chunks)
+                if not chunks:
+                    raise ValueError("No readable content was found in the document.")
+                await get_vector_store().add_chunks(chunks)
+                chunk_count, image_count = len(chunks), len(image_chunks)
 
             await convex.update_document(
                 doc_id,
                 ingestion_status="done",
-                chunk_count=len(all_chunks),
-                image_count=len(image_chunks),
+                chunk_count=chunk_count,
+                image_count=image_count,
             )
             await convex.update_job(
                 job_id,
                 status="done",
                 progress_message="Done",
-                total_chunks=len(all_chunks),
-                processed_chunks=len(all_chunks),
+                total_chunks=chunk_count,
+                processed_chunks=chunk_count,
             )
             logger.info(
                 "Ingested %s: %s text chunks, %s image chunks",
                 filename,
-                len(text_chunks),
-                len(image_chunks),
+                chunk_count - image_count,
+                image_count,
             )
             return {
-                "chunk_count": len(all_chunks),
-                "image_count": len(image_chunks),
+                "chunk_count": chunk_count,
+                "image_count": image_count,
                 "error": None,
             }
 
@@ -249,110 +244,59 @@ class DocumentProcessor:
 
     # -- PDF parsing ------------------------------------------------------------
 
-    async def _parse_pdf(self, pdf_bytes: bytes) -> tuple[str, list[dict]]:
-        return await asyncio.to_thread(self._parse_pdf_sync, pdf_bytes)
-
-    def _parse_pdf_sync(self, pdf_bytes: bytes) -> tuple[str, list[dict]]:
-        import fitz
-
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    async def _index_pdf(self, data, doc_id, name, job_id, indic_ocr):
+        store = get_vector_store()
+        convex = get_convex_service()
+        prefs = await convex.get_settings() or {}
+        pages = iter_pages(data, prefs.get("enableVision", self._settings.ENABLE_VISION), indic_ocr)
+        loop = asyncio.get_running_loop()
+        count = images = remote_pages = 0
+        schema = ChunkRecord.to_arrow_schema()
         try:
-            total_chars = sum(len(page.get_text()) for page in doc)
-            avg_chars_per_page = total_chars / max(len(doc), 1)
-            strategy = (
-                PDFParseStrategy.OCR
-                if avg_chars_per_page < 100
-                else PDFParseStrategy.THOROUGH
-            )
-            logger.info(
-                "PDF parse strategy selected: %s (%s chars/page avg, %s pages)",
-                strategy.value,
-                round(avg_chars_per_page),
-                len(doc),
-            )
-
-            if strategy == PDFParseStrategy.OCR:
-                text_md = self._ocr_pdf_with_pymupdf(pdf_bytes)
-            else:
-                import pymupdf4llm
-
-                text_md = pymupdf4llm.to_markdown(doc)
-                try:
-                    text_md = self._merge_pdfplumber_tables(pdf_bytes, text_md)
-                except Exception as exc:
-                    logger.warning("pdfplumber table merge failed: %s", exc)
-
-            images: list[dict] = []
-            for page_num, page in enumerate(doc, start=1):
-                page_text = page.get_text()[:1000]
-                for img_index, img in enumerate(page.get_images(full=True)):
-                    xref = img[0]
-                    try:
-                        img_data = doc.extract_image(xref)
-                        if img_data and img_data.get("image"):
-                            images.append(
-                                {
-                                    "bytes": img_data["image"],
-                                    "page_number": page_num,
-                                    "image_index": img_index,
-                                    "context_text": page_text,
-                                }
-                            )
-                    except Exception:
-                        continue
-
-            return text_md, images
+            with tempfile.TemporaryDirectory() as directory:
+                path = str(Path(directory) / "chunks.arrow")
+                with pa.OSFile(path, "wb") as output, pa.ipc.new_stream(output, schema) as writer:
+                    while (page := await loop.run_in_executor(pdf_executor, next, pages, None)) is not None:
+                        text = page.text
+                        if page.ocr_image:
+                            if page.indic:
+                                remote_pages += 1
+                                if remote_pages > self._settings.SARVAM_MAX_PAGES_PER_DOCUMENT:
+                                    raise ValueError("Sarvam page budget reached; document was not indexed")
+                            text = await recognize_page(page.ocr_image, page.indic)
+                        chunks = await self._chunk_and_embed(text, doc_id, name, "pdf", page_number=page.number)
+                        image_chunks = await self._process_images(page.images, doc_id, name, "pdf") if page.images else []
+                        chunks.extend(image_chunks)
+                        images += len(image_chunks)
+                        for idx, chunk in enumerate(chunks, count):
+                            chunk.chunk_index = idx
+                        count += len(chunks)
+                        if chunks:
+                            writer.write_batch(pa.RecordBatch.from_pylist([c.model_dump() for c in chunks], schema=schema))
+                        if page.number == 1 or page.number % 25 == 0 or page.number == page.total:
+                            await convex.update_job(job_id, progress_message=f"Processed page {page.number} of {page.total}")
+                if not count:
+                    raise ValueError("No readable content was found in the document.")
+                await store.publish_staged(doc_id, path)
         finally:
-            doc.close()
-
-    def _ocr_pdf_with_pymupdf(self, pdf_bytes: bytes) -> str:
-        """OCR pages one at a time to avoid loading large scanned PDFs into memory."""
-        try:
-            import fitz
-            import pytesseract
-            from PIL import Image
-
-            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-            pages: list[str] = []
-            try:
-                for page_index, page in enumerate(doc, start=1):
-                    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.open(io.BytesIO(pix.tobytes("png")))
-                    text = pytesseract.image_to_string(image, lang="eng")
-                    pages.append(f"## Page {page_index}\n\n{text}")
-            finally:
-                doc.close()
-            return "\n\n".join(pages)
-        except Exception as exc:
-            logger.warning("PDF OCR failed: %s", exc)
-            return ""
-
-    def _merge_pdfplumber_tables(self, pdf_bytes: bytes, base_md: str) -> str:
-        """Extract tables via pdfplumber and append as GitHub-flavored markdown."""
-        import pdfplumber
-
-        table_sections: list[str] = []
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page_num, page in enumerate(pdf.pages, start=1):
-                tables = page.extract_tables()
-                for table_index, table in enumerate(tables):
-                    if not table or not table[0]:
-                        continue
-                    header = " | ".join(str(cell or "") for cell in table[0])
-                    sep = " | ".join(["---"] * len(table[0]))
-                    rows = [
-                        " | ".join(str(cell or "") for cell in row)
-                        for row in table[1:]
-                    ]
-                    table_md = f"\n### Table {table_index + 1} (page {page_num})\n\n"
-                    table_md += f"| {header} |\n| {sep} |\n"
-                    table_md += "\n".join(f"| {row} |" for row in rows)
-                    table_sections.append(table_md)
-        if table_sections:
-            return base_md + "\n\n## Extracted Tables\n\n" + "\n\n".join(table_sections)
-        return base_md
+            await loop.run_in_executor(pdf_executor, pages.close)
+        return count, images
 
     # -- DOCX parsing -----------------------------------------------------------
+
+    @staticmethod
+    def _convert_legacy_word(data: bytes) -> bytes:
+        executable = shutil.which("soffice")
+        if not executable:
+            raise ValueError("Legacy Word conversion requires LibreOffice. Save the file as DOCX and retry.")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.doc"
+            source.write_bytes(data)
+            profile = (Path(directory) / "profile").as_uri()
+            subprocess.run([executable, "-env:UserInstallation=" + profile, "--headless",
+                            "--convert-to", "docx", "--outdir", directory, str(source)],
+                           check=True, timeout=45, capture_output=True)
+            return source.with_suffix(".docx").read_bytes()
 
     async def _parse_docx(self, docx_bytes: bytes) -> tuple[str, list[dict]]:
         return await asyncio.to_thread(self._parse_docx_sync, docx_bytes)
@@ -414,6 +358,7 @@ class DocumentProcessor:
         doc_name: str,
         source_type: str,
         source_url: str | None = None,
+        page_number: int | None = None,
     ) -> list[ChunkRecord]:
         if not text_md.strip():
             logger.warning("Empty text extracted for %s", doc_name)
@@ -437,7 +382,7 @@ class DocumentProcessor:
         vectors = await get_embedding_service().async_encode_dense(texts)
 
         records: list[ChunkRecord] = []
-        for index, (chunk, vector) in enumerate(zip(raw_chunks, vectors)):
+        for index, (chunk, vector) in enumerate(zip(raw_chunks, vectors, strict=True)):
             records.append(
                 ChunkRecord(
                     chunk_id=str(uuid.uuid4()),
@@ -445,7 +390,7 @@ class DocumentProcessor:
                     doc_name=doc_name,
                     source_type=source_type,
                     source_url=source_url,
-                    page_number=None,
+                    page_number=page_number,
                     chunk_index=index,
                     section_heading=chunk["heading"],
                     chunk_type="text",

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Callable
+from contextvars import ContextVar
 
 from tenacity import retry, stop_after_attempt, wait_exponential
 
@@ -20,6 +21,9 @@ Message = dict[str, str]
 ProviderCall = Callable[[list[Message], str, str], tuple[str, str]]
 
 
+query_preferences: ContextVar[dict] = ContextVar("query_preferences", default={})
+
+
 class LLMService:
     """Generate responses through configured free-tier providers with failover."""
 
@@ -30,6 +34,8 @@ class LLMService:
         self.last_provider: str | None = None
 
     async def complete(self, messages: list[Message], system: str = "") -> tuple[str, str]:
+        if (query_preferences.get().get("llmProvider") or self.settings.DEFAULT_LLM_PROVIDER) == "local":
+            raise ServiceUnavailableError("Local evidence reader selected.")
         errors: list[str] = []
         providers = self._provider_order()
 
@@ -46,7 +52,7 @@ class LLMService:
                     self.last_provider = provider_name
                     return text, provider_name
                 except Exception as exc:
-                    message = f"{provider}/{model}: {exc}"
+                    message = f"{provider}/{model}: {type(exc).__name__}"
                     logger.warning("LLM provider failed: %s", message)
                     errors.append(message)
 
@@ -56,7 +62,7 @@ class LLMService:
         )
 
     def _provider_order(self) -> list[str]:
-        requested = self.settings.DEFAULT_LLM_PROVIDER.lower()
+        requested = (query_preferences.get().get("llmProvider") or self.settings.DEFAULT_LLM_PROVIDER).lower()
         canonical = {
             "gemini": "gemini",
             "google": "gemini",
@@ -72,24 +78,13 @@ class LLMService:
         return deduped
 
     def _models_for(self, provider: str) -> list[str]:
-        if provider == "gemini":
-            primary = self.settings.DEFAULT_LLM_MODEL or "gemini-2.0-flash"
-            models = [primary, "gemini-2.0-flash", "gemini-1.5-flash"]
-        elif provider == "groq":
-            primary = (
-                self.settings.DEFAULT_LLM_MODEL
-                if self.settings.DEFAULT_LLM_PROVIDER.lower() == "groq"
-                else "llama-3.3-70b-versatile"
-            )
-            models = [primary, "llama-3.3-70b-versatile", "mixtral-8x7b-32768"]
-        else:
-            models = ["meta-llama/Llama-3.3-70B-Instruct"]
-
-        deduped: list[str] = []
-        for model in models:
-            if model and model not in deduped:
-                deduped.append(model)
-        return deduped
+        if self._provider_order()[0] == provider:
+            selected = query_preferences.get().get("llmModel") or self.settings.DEFAULT_LLM_MODEL
+            if selected:
+                return [selected]
+        model = getattr(self.settings, {"gemini": "GEMINI_MODEL", "groq": "GROQ_MODEL",
+                                       "huggingface": "HF_MODEL"}[provider])
+        return [model] if model else []
 
     def _provider_configured(self, provider: str) -> bool:
         if provider == "gemini":
@@ -122,16 +117,15 @@ class LLMService:
         system: str,
         model: str,
     ) -> tuple[str, str]:
-        import google.generativeai as genai
+        from google import genai
+        from google.genai import types
 
-        genai.configure(api_key=self.settings.GOOGLE_API_KEY)
-        gemini_model = genai.GenerativeModel(model_name=model, system_instruction=system or None)
-        prompt = self._flatten_messages(messages)
-        response = gemini_model.generate_content(
-            prompt,
-            generation_config={"temperature": 0.2},
-            request_options={"timeout": self.TIMEOUT_SECONDS},
-        )
+        with genai.Client(api_key=self.settings.GOOGLE_API_KEY,
+                          http_options=types.HttpOptions(timeout=self.TIMEOUT_SECONDS * 1000)) as client:
+            response = client.models.generate_content(
+                model=model, contents=self._flatten_messages(messages),
+                config=types.GenerateContentConfig(system_instruction=system or None, temperature=0.2),
+            )
         text = getattr(response, "text", "") or ""
         if not text.strip():
             raise RuntimeError("empty Gemini response")

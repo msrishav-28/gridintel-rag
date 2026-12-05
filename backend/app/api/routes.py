@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -15,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile, status
+from fastapi import Request, Query, Form, APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile, status
 
 from app.api.models import (
     HealthResponse,
@@ -28,6 +29,7 @@ from app.api.models import (
     UrlUploadRequest,
 )
 from app.core.config import get_settings
+from app.core.exceptions import ServiceUnavailableError
 from app.core.security import enforce_api_key, enforce_rate_limit
 from app.services.convex_service import get_convex_service
 from app.services.document_processor import get_document_processor
@@ -45,6 +47,11 @@ router = APIRouter(
     prefix="/api/v1",
     dependencies=[Depends(enforce_api_key), Depends(enforce_rate_limit)],
 )
+
+
+@router.get("/me")
+async def account(request: Request):
+    return {"role": request.state.role}
 
 
 async def _read_upload_bytes(file: UploadFile, max_bytes: int) -> bytes:
@@ -85,7 +92,7 @@ async def _upload_to_convex_storage(
 ) -> str | None:
     convex = get_convex_service()
     if not convex.enabled:
-        return None
+        raise HTTPException(status_code=503, detail="Document storage unavailable")
 
     upload_url = await convex.generate_upload_url()
     if not upload_url:
@@ -137,9 +144,11 @@ async def require_admin_api_key(x_api_key: str | None = Header(default=None, ali
 
 
 @router.post("/documents/upload", response_model=UploadResponse, status_code=202)
-async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)) -> UploadResponse:
+async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...), indic_ocr: bool = Form(False)) -> UploadResponse:
     filename = file.filename or "uploaded-document"
     source_type = _source_type_from_filename(filename)
+    if indic_ocr and (source_type != "pdf" or not settings.SARVAM_API_KEY or settings.SARVAM_MAX_PAGES_PER_DOCUMENT < 1):
+        raise HTTPException(422, "Sarvam requires a PDF and a configured OCR page budget and credential")
     file_bytes = await _read_upload_bytes(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
     sha256 = hashlib.sha256(file_bytes).hexdigest()
     convex = get_convex_service()
@@ -151,18 +160,19 @@ async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File
     doc_id = str(uuid.uuid4())
     job_id = str(uuid.uuid4())
 
-    await convex.create_document(
+    storage_id = await _upload_to_convex_storage(file_bytes, file.content_type)
+    created = await convex.create_document(
+        storage_id=storage_id,
+        indic_ocr=indic_ocr,
+        job_id=job_id,
         doc_id=doc_id,
         name=filename,
         source_type=source_type,
         file_size_bytes=len(file_bytes),
         sha256=sha256,
     )
-    await convex.create_job(job_id=job_id, source_type=source_type, doc_id=doc_id)
-
-    storage_id = await _upload_to_convex_storage(file_bytes, file.content_type)
-    if storage_id:
-        await convex.update_document(doc_id, storage_id=storage_id)
+    if not created:
+        raise HTTPException(status_code=409, detail="This document has already been uploaded")
 
     background_tasks.add_task(
         get_document_processor().ingest_file,
@@ -171,24 +181,25 @@ async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File
         doc_id,
         job_id,
         storage_id,
+        indic_ocr,
     )
     return UploadResponse(doc_id=doc_id, job_id=job_id, status="processing")
 
 
 @router.post("/documents/upload-url", response_model=UploadResponse, status_code=202)
 async def upload_url(background_tasks: BackgroundTasks, request: UrlUploadRequest) -> UploadResponse:
-    url = _validate_public_url(str(request.url))
+    url = await asyncio.to_thread(_validate_public_url, str(request.url))
     doc_id = str(uuid.uuid4())
     job_id = str(uuid.uuid4())
     convex = get_convex_service()
 
     await convex.create_document(
         doc_id=doc_id,
+        job_id=job_id,
         name=urlparse(url).netloc,
         source_type="webpage",
         source_url=url,
     )
-    await convex.create_job(job_id=job_id, source_type="webpage", doc_id=doc_id, source_url=url)
 
     background_tasks.add_task(ingest_url, url, doc_id, job_id)
     return UploadResponse(doc_id=doc_id, job_id=job_id, status="processing")
@@ -199,7 +210,7 @@ async def query_rag(request: QueryRequest) -> QueryResponse:
     session_id = request.session_id
     convex = get_convex_service()
     if not session_id:
-        session_id = await convex.create_session("New Chat") or str(uuid.uuid4())
+        session_id = await convex.create_session("New Chat")
 
     result = await get_rag_engine().get_answer(
         query=request.query,
@@ -238,7 +249,7 @@ async def get_job(job_id: str) -> dict:
 
 @router.post("/chat/sessions")
 async def create_chat_session() -> dict[str, str]:
-    session_id = await get_convex_service().create_session("New Chat") or str(uuid.uuid4())
+    session_id = await get_convex_service().create_session("New Chat")
     return {"session_id": session_id}
 
 
@@ -248,7 +259,7 @@ async def list_chat_sessions() -> list[dict]:
 
 
 @router.get("/chat/sessions/{session_id}/messages")
-async def get_chat_session_messages(session_id: str, n: int = 100) -> list[dict]:
+async def get_chat_session_messages(session_id: str, n: int = Query(default=100, ge=1, le=200)) -> list[dict]:
     # CODEX-FIX: expose Convex-backed message restore for the React chat store.
     messages = await get_convex_service().get_last_n_messages(session_id, n)
     return list(reversed(messages))
@@ -263,7 +274,7 @@ async def delete_chat_session(session_id: str) -> dict[str, bool]:
 @router.get("/settings")
 async def get_settings_route() -> dict:
     stored = await get_convex_service().get_settings()
-    return stored or {
+    defaults = {
         "llmProvider": settings.DEFAULT_LLM_PROVIDER,
         "llmModel": settings.DEFAULT_LLM_MODEL,
         "embeddingModel": settings.EMBEDDING_MODEL,
@@ -271,6 +282,7 @@ async def get_settings_route() -> dict:
         "enableBrowserIngestion": settings.ENABLE_BROWSER_INGESTION,
         "systemPromptOverride": "",
     }
+    return {key: (stored or {}).get(key, value) for key, value in defaults.items()}
 
 
 @router.post("/settings")
@@ -284,17 +296,23 @@ async def save_settings_route(request: SettingsRequest) -> dict[str, bool]:
 async def health_check() -> HealthResponse:
     convex = get_convex_service()
     vector_stats = await get_vector_store().get_stats()
+    vector_stats.pop("path", None)
+    try:
+        await convex.get_settings()
+        connected = True
+    except ServiceUnavailableError:
+        connected = False
     embedder = get_embedding_service()
     vision = get_vision_service()
     llm = get_llm_service()
 
-    degraded = vector_stats.get("status") != "healthy" or not convex.enabled
+    degraded = vector_stats.get("status") != "healthy" or not connected
     return HealthResponse(
         status="degraded" if degraded else "healthy",
         version="1.0.0",
         components={
             "lancedb": vector_stats,
-            "convex": {"status": "connected" if convex.enabled else "disabled"},
+            "convex": {"status": "connected" if connected else "unavailable"},
             "embedding_model": {
                 "status": "loaded" if embedder.is_loaded else "not_loaded",
                 "model": settings.EMBEDDING_MODEL,
@@ -309,32 +327,16 @@ async def health_check() -> HealthResponse:
                 ),
                 "model": settings.VISION_MODEL,
             },
-            "llm": {"status": "ok", "last_provider": llm.last_provider},
+            "llm": {"status": "used" if llm.last_provider else "not_tested", "last_provider": llm.last_provider},
         },
     )
 
 
-@router.post(
-    "/admin/reindex",
-    response_model=ReindexResponse,
-    dependencies=[Depends(require_admin_api_key)],
-    status_code=202,
-)
-async def admin_reindex(background_tasks: BackgroundTasks) -> ReindexResponse:
+async def resume_document(document: dict, job_id: str) -> None:
     convex = get_convex_service()
-    if not convex.enabled:
-        raise HTTPException(status_code=503, detail="Convex must be configured for reindex")
-
-    documents = await convex.list_documents()
-    done_documents = [doc for doc in documents if doc.get("ingestionStatus") == "done"]
-    await get_vector_store().delete_all()
-
-    async def _reindex_file_document(document: dict) -> None:
-        doc_id = document["docId"]
-        job_id = str(uuid.uuid4())
-        source_type = document.get("sourceType", "")
-        await convex.create_job(job_id=job_id, source_type=source_type, doc_id=doc_id)
-
+    doc_id = document["docId"]
+    source_type = document.get("sourceType")
+    try:
         if source_type == "webpage" and document.get("sourceUrl"):
             await ingest_url(document["sourceUrl"], doc_id, job_id)
             return
@@ -354,9 +356,31 @@ async def admin_reindex(background_tasks: BackgroundTasks) -> ReindexResponse:
             doc_id,
             job_id,
             document.get("storageId"),
+            document.get("indicOcr", False),
         )
 
+    except Exception as exc:
+        logger.error("Ingestion job %s failed (%s)", job_id, type(exc).__name__)
+        await convex.update_job(job_id, status="failed", error_message="Source could not be restored for indexing.")
+
+
+@router.post(
+    "/admin/reindex",
+    response_model=ReindexResponse,
+    dependencies=[Depends(require_admin_api_key)],
+    status_code=202,
+)
+async def admin_reindex(background_tasks: BackgroundTasks) -> ReindexResponse:
+    convex = get_convex_service()
+    if not convex.enabled:
+        raise HTTPException(status_code=503, detail="Convex must be configured for reindex")
+
+    documents = await convex.list_documents()
+    done_documents = [doc for doc in documents if doc.get("ingestionStatus") == "done"]
+
     for document in done_documents:
-        background_tasks.add_task(_reindex_file_document, document)
+        job_id = str(uuid.uuid4())
+        await convex.create_job(job_id, document["sourceType"], doc_id=document["docId"])
+        background_tasks.add_task(resume_document, document, job_id)
 
     return ReindexResponse(reindex_started=True, document_count=len(done_documents))
