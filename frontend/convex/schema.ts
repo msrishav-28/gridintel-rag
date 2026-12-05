@@ -52,6 +52,7 @@ export default defineSchema({
     fileSizeBytes: v.optional(v.number()),
     chunkCount: v.optional(v.number()),
     imageCount: v.optional(v.number()),
+    deleting: v.optional(v.boolean()),
     indicOcr: v.optional(v.boolean()),
     sha256: v.optional(v.string()),
     ingestionStatus: v.union(
@@ -66,6 +67,7 @@ export default defineSchema({
   })
     .index("by_doc_id", ["docId"])
     .index("by_status", ["ingestionStatus"])
+    .index("by_deletion", ["deleting"])
     .index("by_sha256", ["sha256"]),
 
   ingestionJobs: defineTable({
@@ -86,6 +88,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
+    .index("by_document", ["docId"])
     .index("by_job_id", ["jobId"])
     .index("by_status", ["status"]),
 

@@ -42,6 +42,30 @@ from app.services.web_ingestion import ingest_url
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+query_slots = asyncio.Semaphore(settings.MAX_CONCURRENT_QUERIES)
+upload_slots = asyncio.Semaphore(settings.MAX_CONCURRENT_UPLOADS)
+
+
+async def reserve_upload_slot():
+    try:
+        await asyncio.wait_for(upload_slots.acquire(), timeout=2)
+    except TimeoutError as exc:
+        raise HTTPException(503, "Ingestion is busy. Retry shortly.", headers={"Retry-After": "5"}) from exc
+    try:
+        yield
+    finally:
+        upload_slots.release()
+
+
+async def reserve_query_slot():
+    try:
+        await asyncio.wait_for(query_slots.acquire(), timeout=20)
+    except TimeoutError as exc:
+        raise HTTPException(503, "Search is busy. Retry shortly.", headers={"Retry-After": "5"}) from exc
+    try:
+        yield
+    finally:
+        query_slots.release()
 
 router = APIRouter(
     prefix="/api/v1",
@@ -143,7 +167,7 @@ async def require_admin_api_key(x_api_key: str | None = Header(default=None, ali
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
-@router.post("/documents/upload", response_model=UploadResponse, status_code=202)
+@router.post("/documents/upload", response_model=UploadResponse, status_code=202, dependencies=[Depends(reserve_upload_slot, scope="request")])
 async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...), indic_ocr: bool = Form(False)) -> UploadResponse:
     filename = file.filename or "uploaded-document"
     source_type = _source_type_from_filename(filename)
@@ -186,7 +210,7 @@ async def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File
     return UploadResponse(doc_id=doc_id, job_id=job_id, status="processing")
 
 
-@router.post("/documents/upload-url", response_model=UploadResponse, status_code=202)
+@router.post("/documents/upload-url", response_model=UploadResponse, status_code=202, dependencies=[Depends(reserve_upload_slot, scope="request")])
 async def upload_url(background_tasks: BackgroundTasks, request: UrlUploadRequest) -> UploadResponse:
     url = await asyncio.to_thread(_validate_public_url, str(request.url))
     doc_id = str(uuid.uuid4())
@@ -206,7 +230,7 @@ async def upload_url(background_tasks: BackgroundTasks, request: UrlUploadReques
 
 
 @router.post("/query", response_model=QueryResponse)
-async def query_rag(request: QueryRequest) -> QueryResponse:
+async def query_rag(request: QueryRequest, slot=Depends(reserve_query_slot)) -> QueryResponse:
     session_id = request.session_id
     convex = get_convex_service()
     if not session_id:
@@ -228,6 +252,8 @@ async def query_rag(request: QueryRequest) -> QueryResponse:
 
 @router.delete("/documents/{doc_id}")
 async def delete_document(doc_id: str) -> dict[str, str | bool]:
+    if not await get_convex_service().begin_deletion(doc_id):
+        raise HTTPException(409, "Indexing is still in progress")
     await get_vector_store().delete_by_doc_id(doc_id)
     await get_convex_service().delete_document(doc_id)
     return {"deleted": True, "doc_id": doc_id}
@@ -378,9 +404,12 @@ async def admin_reindex(background_tasks: BackgroundTasks) -> ReindexResponse:
     documents = await convex.list_documents()
     done_documents = [doc for doc in documents if doc.get("ingestionStatus") == "done"]
 
+    scheduled = 0
     for document in done_documents:
         job_id = str(uuid.uuid4())
-        await convex.create_job(job_id, document["sourceType"], doc_id=document["docId"])
+        if not await convex.create_job(job_id, document["sourceType"], doc_id=document["docId"]):
+            continue
         background_tasks.add_task(resume_document, document, job_id)
+        scheduled += 1
 
-    return ReindexResponse(reindex_started=True, document_count=len(done_documents))
+    return ReindexResponse(reindex_started=bool(scheduled), document_count=scheduled)

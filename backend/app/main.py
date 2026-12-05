@@ -118,14 +118,42 @@ async def lifespan(app: FastAPI):
         for job in jobs:
             document = documents.get(job.get("docId"))
             if document:
-                await resume_document(document, job["jobId"])
+                counts = await get_vector_store().published_counts(document["docId"], job["jobId"])
+                if counts:
+                    await convex.finish_index(document["docId"], job["jobId"], *counts)
+                else:
+                    await resume_document(document, job["jobId"])
             else:
                 await convex.update_job(job["jobId"], status="failed", error_message="Source no longer exists.")
 
+    async def reconcile():
+        while convex.enabled:
+            try:
+                for doc_id in await convex.pending_deletions():
+                    try:
+                        await get_vector_store().delete_by_doc_id(doc_id)
+                        await convex.delete_document(doc_id)
+                    except Exception:
+                        logger.exception("Will retry pending deletion %s", doc_id)
+                for job in await convex.unfinished_jobs():
+                    if job.get("docId"):
+                        try:
+                            counts = await get_vector_store().published_counts(job["docId"], job["jobId"])
+                            if counts:
+                                await convex.finish_index(job["docId"], job["jobId"], *counts)
+                        except Exception:
+                            logger.exception("Will retry published job %s", job["jobId"])
+            except Exception:
+                logger.exception("Reconciliation will retry")
+            await asyncio.sleep(30)
+
     recovery = asyncio.create_task(recover())
+    reconciler = asyncio.create_task(reconcile())
     try:
         yield
     finally:
+        reconciler.cancel()
+        await asyncio.gather(reconciler, return_exceptions=True)
         await recovery
         logger.info("POWERGRID SmartOps shutdown complete")
 

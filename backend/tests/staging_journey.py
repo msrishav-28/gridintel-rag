@@ -31,6 +31,28 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         os.environ["LANCEDB_PATH"] = directory
         from app.main import app
+        if os.environ.get("SMOKE_RECOVERY"):
+            from app.services.convex_service import get_convex_service
+            from app.core.exceptions import ServiceUnavailableError
+            service = get_convex_service()
+            finish, remove = service.finish_index, service.delete_document
+            faults = set()
+
+            async def interrupt_finish(doc_id, job_id, chunks, images):
+                if "finish" not in faults:
+                    faults.add("finish")
+                    raise ServiceUnavailableError("Synthetic interruption after index publication")
+                return await finish(doc_id, job_id, chunks, images)
+
+            async def interrupt_remove(doc_id):
+                if "deletion" not in faults:
+                    faults.add("deletion")
+                    raise ServiceUnavailableError("Synthetic interruption after vector deletion")
+                return await remove(doc_id)
+
+            service.finish_index = interrupt_finish
+            service.delete_document = interrupt_remove
+
 
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -99,6 +121,25 @@ def main():
                     assert page.request.get(api + "/documents").status == 401
                     assert page.request.get(api + "/chat/sessions", headers=other).json() == []
                     assert page.request.post(api + "/settings", headers=other, data={}).status == 403
+                    if os.getenv("STRESS_USERS"):
+                        from concurrent.futures import ThreadPoolExecutor
+                        import httpx
+                        users = int(os.environ["STRESS_USERS"])
+                        def workload(index):
+                            started = time.monotonic()
+                            with httpx.Client(headers=headers, timeout=180) as client:
+                                response = client.get(api + "/documents")
+                                response.raise_for_status()
+                                response = client.post(api + "/query", json={"query": question})
+                                response.raise_for_status()
+                                payload = response.json()
+                                assert "violet" in payload["answer"].lower()
+                                assert any(c["pageNumber"] == page_count for c in payload["citations"])
+                            return time.monotonic() - started
+                        with ThreadPoolExecutor(max_workers=users) as pool:
+                            durations = sorted(pool.map(workload, range(users * 3)))
+                        print(f"PASS {len(durations)} concurrent-workload queries, {users} clients, "
+                              f"median {durations[len(durations)//2]:.2f}s, max {max(durations):.2f}s", flush=True)
                     print("PASS absent fact, anonymous and reader permission checks", flush=True)
                     from docx import Document
                     word = Document()
@@ -119,7 +160,20 @@ def main():
                         item = {"name": user + "." + suffix, "mimeType": "application/octet-stream", "buffer": body}
                         doc = wait_job(page.request.post(api + "/documents/upload", headers=headers, multipart={"file": item}))
                         assert page.request.post(api + "/documents/upload", headers=headers, multipart={"file": item}).status == 409
-                        assert page.request.delete(api + "/documents/" + doc, headers=headers).ok
+                        deleted = page.request.delete(api + "/documents/" + doc, headers=headers)
+                        if os.getenv("SMOKE_RECOVERY") and suffix == "docx":
+                            assert deleted.status == 503, deleted.status
+                            for _ in range(75):
+                                listed = page.request.get(api + "/documents", headers=headers).json()
+                                if not any(d["docId"] == doc for d in listed):
+                                    break
+                                time.sleep(1)
+                            else:
+                                raise AssertionError("Interrupted deletion was not recovered")
+                            assert faults == {"finish", "deletion"}
+                            print("PASS interrupted publication and deletion recovered", flush=True)
+                        else:
+                            assert deleted.ok, deleted.status
                     print("PASS Word and text ingestion, duplicate detection and deletion", flush=True)
                     wait_job(page.request.post(api + "/documents/upload-url", headers=headers, data={"url": os.environ.get("SMOKE_PUBLIC_URL", "https://example.com/")}))
                     print("PASS public web ingestion", flush=True)

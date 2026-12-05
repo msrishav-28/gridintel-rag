@@ -11,6 +11,45 @@ from app.services.vector_store import VectorStore
 
 
 class WorkflowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upload_burst_respects_capacity_until_background_processing_finishes(self):
+        import asyncio
+        import httpx
+        from fastapi import FastAPI
+        from app.api import routes
+
+        app = FastAPI()
+        app.include_router(routes.router)
+        app.dependency_overrides[routes.enforce_api_key] = lambda: None
+        app.dependency_overrides[routes.enforce_rate_limit] = lambda: None
+        started, release = asyncio.Event(), asyncio.Event()
+        async def process(*args):
+            started.set()
+            await release.wait()
+
+        processor = Mock()
+        processor.ingest_file = process
+        database = AsyncMock()
+        database.get_document_by_hash.return_value = None
+        database.create_document.return_value = "synthetic"
+        with patch.object(routes, "upload_slots", asyncio.Semaphore(1)), patch.object(
+            routes, "get_document_processor", return_value=processor
+        ), patch.object(routes, "get_convex_service", return_value=database), patch.object(
+            routes, "_upload_to_convex_storage", new=AsyncMock(return_value="synthetic")
+        ):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                async def upload():
+                    return await client.post("/api/v1/documents/upload", files={"file": ("test.txt", b"synthetic")})
+                first = asyncio.create_task(upload())
+                try:
+                    await asyncio.wait_for(started.wait(), 5)
+                    burst = await asyncio.gather(*(upload() for _ in range(8)))
+                    self.assertTrue(all(r.status_code == 503 and r.headers["Retry-After"] == "5" for r in burst))
+                    self.assertEqual(database.create_document.await_count, 1)
+                finally:
+                    release.set()
+                self.assertEqual((await first).status_code, 202)
+                self.assertEqual((await upload()).status_code, 202)
+
     async def test_missing_database_cannot_acknowledge_a_write(self):
         service = ConvexService()
         service.enabled = False
@@ -54,6 +93,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             embedder.async_encode_dense = AsyncMock(side_effect=lambda texts: [vector for _ in texts])
             metadata = AsyncMock()
             metadata.get_settings.return_value = {}
+            metadata.finish_index.side_effect = ConnectionError("completion unavailable")
             with patch("app.services.document_processor.get_embedding_service", return_value=embedder), patch(
                 "app.services.document_processor.get_convex_service", return_value=metadata
             ), patch("app.services.document_processor.get_vector_store", return_value=store):
@@ -61,6 +101,9 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(result["error"])
             reopened = VectorStore()
             await reopened.initialize()
+            self.assertEqual(await reopened.published_counts("manual", "job"), (2, 0))
+            self.assertIsNone(await reopened.published_counts("manual", "another-job"))
+            self.assertFalse(any(call.kwargs.get("status") == "failed" for call in metadata.update_job.await_args_list))
             rows = await reopened.dense_search(vector)
             self.assertEqual([row["page_number"] for row in rows if "violet" in row["content"]], [2])
 

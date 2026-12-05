@@ -195,22 +195,15 @@ class DocumentProcessor:
                 chunks.extend(image_chunks)
                 if not chunks:
                     raise ValueError("No readable content was found in the document.")
+                for chunk in chunks:
+                    chunk.chunk_id = job_id + ':' + chunk.chunk_id
                 await get_vector_store().add_chunks(chunks)
                 chunk_count, image_count = len(chunks), len(image_chunks)
 
-            await convex.update_document(
-                doc_id,
-                ingestion_status="done",
-                chunk_count=chunk_count,
-                image_count=image_count,
-            )
-            await convex.update_job(
-                job_id,
-                status="done",
-                progress_message="Done",
-                total_chunks=chunk_count,
-                processed_chunks=chunk_count,
-            )
+            try:
+                await convex.finish_index(doc_id, job_id, chunk_count, image_count)
+            except Exception:
+                logger.exception("Index published; metadata reconciliation pending for job %s", job_id)
             logger.info(
                 "Ingested %s: %s text chunks, %s image chunks",
                 filename,
@@ -269,6 +262,7 @@ class DocumentProcessor:
                         chunks.extend(image_chunks)
                         images += len(image_chunks)
                         for idx, chunk in enumerate(chunks, count):
+                            chunk.chunk_id = job_id + ':' + chunk.chunk_id
                             chunk.chunk_index = idx
                         count += len(chunks)
                         if chunks:

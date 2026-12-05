@@ -11,6 +11,12 @@ export const createJob = mutation({
   },
   handler: async (ctx, args) => {
     const now = Date.now();
+    if (args.docId) {
+      const id = args.docId;
+      const doc = await ctx.db.query("documents").withIndex("by_doc_id", q => q.eq("docId", id)).unique();
+      const jobs = await ctx.db.query("ingestionJobs").withIndex("by_document", q => q.eq("docId", id)).collect();
+      if (!doc || doc.deleting || jobs.some(j => j.status === "pending" || j.status === "processing")) return null;
+    }
     return await ctx.db.insert("ingestionJobs", {
       ...args,
       status: "pending",

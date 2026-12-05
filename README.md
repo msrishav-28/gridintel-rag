@@ -31,3 +31,9 @@ Run `python -m unittest discover -s tests` in the backend virtual environment an
 Choose the repository root as the Railway service root. The root railway.json selects the Dockerfile. Mount writable storage at /app/data and set HF_HOME=/app/data/huggingface and LANCEDB_PATH=/app/data/lancedb. Set FRONTEND_URL to the service origin for the bundled UI. Configure the backend credentials in Railway variables and use one replica. Check authenticated health, upload, citation and persistence across a restart before opening access.
 
 For optional private layout OCR, authenticate the Modal CLI to your workspace and run modal deploy deployment/modal_ocr.py. Set PADDLE_LAYOUT_URL to the resulting HTTPS modal.run endpoint with /layout-parsing appended. Store the Modal proxy token pair in MODAL_OCR_KEY and MODAL_OCR_SECRET on the backend. Warm the worker with a synthetic page before enabling it. The first start downloads models. The CPU and memory values are initial sizing choices. Modal bills for compute and storage. The backend still runs embedding and retrieval models.
+
+## Recovery and load limits
+
+The backend stamps each published chunk with its ingestion job ID. It finalizes document and job status together in Convex. On startup it checks the index before reprocessing unfinished jobs. While running, it reconciles published jobs and durable deletion requests every 30 seconds. Deleting a document with active ingestion returns HTTP 409. Keep one backend replica on the persistent index volume.
+
+MAX_CONCURRENT_QUERIES defaults to four and MAX_CONCURRENT_UPLOADS defaults to two per process. When admission times out, the API returns HTTP 503 with Retry-After. Size these settings against the deployed machine and its latency target. Multipart request parsing occurs before admission, so the hosting layer also needs adequate temporary disk and request limits.

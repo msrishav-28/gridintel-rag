@@ -122,6 +122,15 @@ class ConvexService:
                 payload[camel.get(key, key)] = value
         return await self._call("documents:updateDocument", payload)
 
+    async def finish_index(self, doc_id, job_id, chunks, images):
+        return await self._call("documents:finishIndex", dict(docId=doc_id, jobId=job_id, chunks=chunks, images=images))
+
+    async def pending_deletions(self):
+        return await self._call("query:documents:pendingDeletions")
+
+    async def begin_deletion(self, doc_id):
+        return await self._call("documents:beginDeletion", {"docId": doc_id})
+
     async def delete_document(self, doc_id: str):
         return await self._call("documents:deleteDocument", {"docId": doc_id})
 

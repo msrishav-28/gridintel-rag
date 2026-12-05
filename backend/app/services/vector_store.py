@@ -143,6 +143,13 @@ class VectorStore:
                 self._replace_document(doc_id, reader)
         await asyncio.to_thread(publish)
 
+    async def published_counts(self, doc_id, job_id):
+        clause = "doc_id = '" + doc_id.replace("'", "''") + "' AND starts_with(chunk_id, '" + job_id.replace("'", "''") + ":')"
+        count = await asyncio.to_thread(self._table.count_rows, clause)
+        if count:
+            images = await asyncio.to_thread(self._table.count_rows, clause + " AND chunk_type = 'image_description'")
+            return count, images
+
     async def delete_by_doc_id(self, doc_id: str) -> int:
         """Delete all chunks for a document. Returns deleted row count."""
         self._ensure_ready()

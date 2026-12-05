@@ -170,21 +170,16 @@ async def ingest_url(url: str, doc_id: str, job_id: str) -> dict[str, int | str 
 
         all_chunks = text_chunks + image_chunks
         await convex.update_job(job_id, progress_message="Indexing into vector store...")
+        if not all_chunks:
+            raise ValueError('No readable web content')
+        for chunk in all_chunks:
+            chunk.chunk_id = job_id + ':' + chunk.chunk_id
         await store.add_chunks(all_chunks)
 
-        await convex.update_document(
-            doc_id,
-            ingestion_status="done",
-            chunk_count=len(all_chunks),
-            image_count=len(image_chunks),
-        )
-        await convex.update_job(
-            job_id,
-            status="done",
-            progress_message="Done",
-            total_chunks=len(all_chunks),
-            processed_chunks=len(all_chunks),
-        )
+        try:
+            await convex.finish_index(doc_id, job_id, len(all_chunks), len(image_chunks))
+        except Exception:
+            logger.exception("Index published; metadata reconciliation pending for job %s", job_id)
         return {
             "chunk_count": len(all_chunks),
             "image_count": len(image_chunks),

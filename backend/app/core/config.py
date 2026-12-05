@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     MODAL_OCR_SECRET: str = ""
     SARVAM_MAX_PAGES_PER_DOCUMENT: int = Field(default=0, ge=0)
     MAX_UPLOAD_SIZE_MB: int = Field(default=150)
+    MAX_CONCURRENT_QUERIES: int = Field(default=4, ge=1)
+    MAX_CONCURRENT_UPLOADS: int = Field(default=2, ge=1)
     MAX_REQUEST_BODY_MB: int = Field(default=155)
     ENABLE_BROWSER_INGESTION: bool = Field(default=False)
     URL_CACHE_TTL_HOURS: int = Field(default=24)

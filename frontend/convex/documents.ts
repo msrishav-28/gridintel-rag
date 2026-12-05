@@ -79,6 +79,33 @@ export const updateDocument = mutation({
   },
 });
 
+export const beginDeletion = mutation({
+  args: { docId: v.string() },
+  handler: async (ctx, { docId }) => {
+    const doc = await ctx.db.query("documents").withIndex("by_doc_id", q => q.eq("docId", docId)).unique();
+    if (!doc) return true;
+    const jobs = await ctx.db.query("ingestionJobs").withIndex("by_document", q => q.eq("docId", docId)).collect();
+    if (jobs.some(j => j.status === "pending" || j.status === "processing")) return false;
+    await ctx.db.patch(doc._id, { deleting: true });
+    return true;
+  },
+});
+
+export const finishIndex = mutation({
+  args: { docId: v.string(), jobId: v.string(), chunks: v.number(), images: v.number() },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db.query("documents").withIndex("by_doc_id", q => q.eq("docId", args.docId)).unique();
+    const job = await ctx.db.query("ingestionJobs").withIndex("by_job_id", q => q.eq("jobId", args.jobId)).unique();
+    if (!doc || doc.deleting || !job || job.docId !== args.docId) throw new Error("Invalid index completion");
+    if (job.status === "done") return;
+    const updatedAt = Date.now();
+    await ctx.db.patch(doc._id, { ingestionStatus: "done", chunkCount: args.chunks,
+      imageCount: args.images, errorMessage: undefined, updatedAt });
+    await ctx.db.patch(job._id, { status: "done", totalChunks: args.chunks, processedChunks: args.chunks,
+      progressMessage: "Done", errorMessage: undefined, updatedAt });
+  },
+});
+
 export const deleteDocument = mutation({
   args: { docId: v.string() },
   handler: async (ctx, args) => {
@@ -122,4 +149,10 @@ export const getDocumentDownloadUrl = query({
     if (!doc || !doc.storageId) return null;
     return await ctx.storage.getUrl(doc.storageId);
   },
+});
+
+export const pendingDeletions = query({
+  args: {},
+  handler: async ctx => (await ctx.db.query("documents")
+    .withIndex("by_deletion", q => q.eq("deleting", true)).collect()).map(doc => doc.docId),
 });
