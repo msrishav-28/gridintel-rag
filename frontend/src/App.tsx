@@ -50,7 +50,8 @@ function App() {
       if (!token.trim()) return
       sessionStorage.setItem(accessTokenKey, token.trim())
       try {
-        await api.get('/me')
+        const { data } = await api.get('/me')
+        if (data?.role !== 'administrator' && data?.role !== 'reader') throw new Error('Invalid account response')
         setToken('')
         setError('')
         setSignedIn(true)
