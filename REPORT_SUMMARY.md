@@ -8,5 +8,5 @@ This summary describes the original project report. For current hosting, verifie
 - Major modules included in report: dashboard, assistant chat, knowledge base upload and URL ingestion, settings, FastAPI routes, document processing, web ingestion, vector store, RAG engine, LLM provider service, Convex persistence, middleware/security, and catalog ingestion utility.
 - The report avoids source code, raw implementation dumps, secrets, API keys, passwords, and private token values.
 - Assumptions/placeholders used: student name, department, institution, guide/mentor name, duration, date, place, and signatures are placeholders because they were not present in the project folder.
-- Generated Word document: C:\Users\user\Documents\New project\powergrid RAG\Internship_Project_Report.docx
+- The internship report is maintained locally and excluded from Git and Docker build contexts.
 - Companion summary file: C:\Users\user\Documents\New project\powergrid RAG\REPORT_SUMMARY.md
