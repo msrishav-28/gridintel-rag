@@ -96,6 +96,7 @@ export interface Citation {
   pageNumber?: number | null
   chunkIndex?: number | null
   relevanceScore?: number | null
+  sourceUrl?: string | null
   chunkPreview?: string | null
   isImageChunk?: boolean | null
 }
@@ -221,6 +222,11 @@ export async function queryRag(
 export async function getJob(jobId: string): Promise<Job> {
   const response = await api.get<Job>(`/jobs/${jobId}`)
   return response.data
+}
+
+export async function documentPage(cursor?: string, limit = 30) {
+  const result = await api.get<{documents: DocumentRecord[]; nextCursor: string | null}>('/documents/page', { params: { cursor, limit } })
+  return result.data
 }
 
 export async function listDocuments(): Promise<DocumentRecord[]> {

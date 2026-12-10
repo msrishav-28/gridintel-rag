@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """You are POWERGRID SmartOps Assistant, an expert AI on Indian 
 regulations, and infrastructure. You answer questions strictly based on the provided
 context documents. Rules:
 1. If the context contains the answer, cite the source for every factual claim:
-   [Source: {doc_name}, page {page_number}].
+   the corresponding [S1], [S2], etc. evidence IDs. Use only IDs present in the retrieved context.
 2. If a context chunk is labelled [IMAGE - ...], treat it as a diagram or chart and
    reference it explicitly: "As shown in the diagram on page X..."
 3. If the context does not contain enough information, say exactly:
@@ -138,6 +138,8 @@ class RAGEngine:
                         [{"role": "user", "content": user_prompt}],
                         system=SYSTEM_PROMPT + "\n" + (preferences.get("systemPromptOverride") or ""),
                     )
+                    if answer.strip() != insufficient:
+                        answer, top_5 = self._resolve_evidence(answer, top_5)
                 except ServiceUnavailableError:
                     span, top_5 = await asyncio.to_thread(local_reader.answer, query, top_5)
                     answer = span or insufficient
@@ -258,16 +260,31 @@ class RAGEngine:
 
     def _format_context(self, chunks: list[dict[str, Any]]) -> str:
         parts: list[str] = []
-        for chunk in chunks:
+        for number, chunk in enumerate(chunks, 1):
             parts.append(
                 "---\n"
-                f"Source: {chunk.get('doc_name') or 'Unknown'} | "
+                f"[S{number}] Source: {chunk.get('doc_name') or 'Unknown'} | "
                 f"Page: {chunk.get('page_number') or 'N/A'} | "
                 f"Type: {chunk.get('chunk_type') or 'text'}\n"
                 f"{chunk.get('content') or ''}\n"
                 "---"
             )
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _resolve_evidence(answer, chunks):
+        """Resolve model-supplied identifiers only against this request's evidence."""
+        ids = re.findall(r"\[S(\d+)\]", answer)
+        if not ids or any(len(i) > 2 or not 1 <= int(i) <= len(chunks) for i in ids):
+            raise ServiceUnavailableError("Generated answer had missing or invalid evidence references.")
+        selected = []
+        def reference(match):
+            source = chunks[int(match.group(1)) - 1]
+            if source not in selected:
+                selected.append(source)
+            page = f", page {source['page_number']}" if source.get("page_number") else ""
+            return f"[Source: {source['doc_name']}{page}]"
+        return re.sub(r"\[S(\d+)\]", reference, answer), selected
 
     def _build_citations(self, chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         citations: list[dict[str, Any]] = []
@@ -282,6 +299,7 @@ class RAGEngine:
                     "relevanceScore": float(
                         chunk.get("rerank_score", chunk.get("rrf_score", 0.0)) or 0.0
                     ),
+                    "sourceUrl": chunk.get("source_url"),
                     "chunkPreview": content[:200],
                     "isImageChunk": chunk.get("chunk_type") == "image_description",
                 }

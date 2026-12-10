@@ -194,7 +194,9 @@ function MessageBubble({ message }: { message: Message }) {
                 <div key={`${citation.docId}_${citation.chunkIndex}_${index}`} className="rounded-lg bg-white p-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-on-surface">
                     {citation.isImageChunk ? <ImageIcon className="h-4 w-4 text-primary" /> : <FileText className="h-4 w-4 text-primary" />}
-                    <span className="truncate">{citation.docName}</span>
+                    {citation.sourceUrl && /^https?:\/\//i.test(citation.sourceUrl)
+                      ? <a className="truncate underline" href={citation.sourceUrl} target="_blank" rel="noopener noreferrer">{citation.docName}</a>
+                      : <span className="truncate">{citation.docName}</span>}
                     <span className="ml-auto text-on-surface-variant">{citation.pageNumber ? 'Page ' + citation.pageNumber : 'Source excerpt'}</span>
                   </div>
                   {citation.chunkPreview && (

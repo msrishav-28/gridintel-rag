@@ -50,6 +50,28 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await first).status_code, 202)
                 self.assertEqual((await upload()).status_code, 202)
 
+    def test_remote_failover_only_sends_to_approved_providers(self):
+        from app.services.llm_service import LLMService, query_preferences
+        service = LLMService()
+        token = query_preferences.set({"llmProvider": "groq"})
+        try:
+            with patch.object(service.settings, "REMOTE_FALLBACK_PROVIDERS", []):
+                self.assertEqual(service._provider_order(), ["groq"])
+            with patch.object(service.settings, "REMOTE_FALLBACK_PROVIDERS", ["gemini", "groq"]):
+                self.assertEqual(service._provider_order(), ["groq", "gemini"])
+        finally:
+            query_preferences.reset(token)
+
+    def test_generated_citations_use_only_sources_referenced_in_answer(self):
+        from app.services.rag_engine import RAGEngine
+        chunks = [{"doc_name": "A"}, {"doc_name": "B", "page_number": 7}]
+        answer, sources = RAGEngine._resolve_evidence("Violet [S2]. Again [S2].", chunks)
+        self.assertEqual(sources, [chunks[1]])
+        self.assertIn("[Source: B, page 7]", answer)
+        for invalid in ("Unsupported.", "Unknown [S0]", "Unknown [S3]", "Mixed [S1] [S9]"):
+            with self.assertRaises(ServiceUnavailableError):
+                RAGEngine._resolve_evidence(invalid, chunks)
+
     async def test_missing_database_cannot_acknowledge_a_write(self):
         service = ConvexService()
         service.enabled = False

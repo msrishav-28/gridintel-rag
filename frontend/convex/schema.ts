@@ -26,6 +26,7 @@ export default defineSchema({
           pageNumber: v.optional(v.number()),
           chunkIndex: v.optional(v.number()),
           relevanceScore: v.optional(v.number()),
+          sourceUrl: v.optional(v.string()),
           chunkPreview: v.optional(v.string()),
           isImageChunk: v.optional(v.boolean()),
         }),

@@ -121,6 +121,20 @@ def main():
                     assert page.request.get(api + "/documents").status == 401
                     assert page.request.get(api + "/chat/sessions", headers=other).json() == []
                     assert page.request.post(api + "/settings", headers=other, data={}).status == 403
+                    conversation = api + "/chat/sessions/" + result["session_id"]
+                    assert page.request.get(conversation + "/messages", headers=other).status == 404
+                    assert page.request.delete(conversation, headers=other).status == 404
+                    assert page.request.get(conversation + "/messages", headers=headers).ok
+                    first = page.request.get(api + "/documents/page?limit=1", headers=headers).json()
+                    assert len(first["documents"]) == 1
+                    if first["nextCursor"]:
+                        following = page.request.get(api + "/documents/page", headers=headers,
+                            params={"limit": 1, "cursor": first["nextCursor"]}).json()
+                        assert all(d["docId"] != first["documents"][0]["docId"] for d in following["documents"])
+                    prefs = page.request.get(api + "/settings", headers=headers).json()
+                    assert page.request.post(api + "/settings", headers=headers, data={"embeddingModel": "other"}).status == 422
+                    assert page.request.get(api + "/settings", headers=headers).json() == prefs
+                    print("PASS private session lookup/deletion, cursor paging and immutable embedding settings", flush=True)
                     if os.getenv("STRESS_USERS"):
                         from concurrent.futures import ThreadPoolExecutor
                         import httpx

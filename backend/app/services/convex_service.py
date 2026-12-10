@@ -134,6 +134,9 @@ class ConvexService:
     async def delete_document(self, doc_id: str):
         return await self._call("documents:deleteDocument", {"docId": doc_id})
 
+    async def document_page(self, cursor, limit):
+        return await self._call("query:documents:pageDocuments", {"cursor": cursor, "limit": limit})
+
     async def list_documents(self) -> list[dict[str, Any]]:
         result = await self._call("query:documents:listDocuments", {})
         return result or []

@@ -265,6 +265,11 @@ async def list_documents() -> list[dict]:
     return await get_convex_service().list_documents()
 
 
+@router.get("/documents/page")
+async def document_page(cursor: str | None = Query(None, max_length=8192), limit: int = Query(30, ge=1, le=100)):
+    return await get_convex_service().document_page(cursor, limit)
+
+
 @router.get("/jobs/{job_id}", response_model=JobResponse)
 async def get_job(job_id: str) -> dict:
     job = await get_convex_service().get_job(job_id)
@@ -303,17 +308,23 @@ async def get_settings_route() -> dict:
     defaults = {
         "llmProvider": settings.DEFAULT_LLM_PROVIDER,
         "llmModel": settings.DEFAULT_LLM_MODEL,
-        "embeddingModel": settings.EMBEDDING_MODEL,
+        "embeddingModel": settings.EMBEDDING_MODEL if "/" in settings.EMBEDDING_MODEL and not Path(settings.EMBEDDING_MODEL).is_absolute() else "BGE-M3",
         "enableVision": settings.ENABLE_VISION,
         "enableBrowserIngestion": settings.ENABLE_BROWSER_INGESTION,
         "systemPromptOverride": "",
     }
-    return {key: (stored or {}).get(key, value) for key, value in defaults.items()}
+    result = {key: (stored or {}).get(key, value) for key, value in defaults.items()}
+    result["embeddingModel"] = defaults["embeddingModel"]
+    return result
 
 
 @router.post("/settings")
 async def save_settings_route(request: SettingsRequest) -> dict[str, bool]:
     payload = {key: value for key, value in request.model_dump().items() if value is not None}
+    if "embeddingModel" in payload:
+        current = await get_settings_route()
+        if payload.pop("embeddingModel") != current["embeddingModel"]:
+            raise HTTPException(422, "Changing the embedding model requires a versioned reindex.")
     await get_convex_service().save_settings(**payload)
     return {"saved": True}
 

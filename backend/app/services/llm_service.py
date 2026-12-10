@@ -70,10 +70,10 @@ class LLMService:
             "hf": "huggingface",
             "huggingface": "huggingface",
         }.get(requested, "gemini")
-        ordered = [canonical, "gemini", "groq", "huggingface"]
+        ordered = [canonical, *self.settings.REMOTE_FALLBACK_PROVIDERS]
         deduped: list[str] = []
         for provider in ordered:
-            if provider not in deduped:
+            if provider in {"gemini", "groq", "huggingface"} and provider not in deduped:
                 deduped.append(provider)
         return deduped
 

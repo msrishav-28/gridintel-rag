@@ -1,13 +1,13 @@
 // CODEX-FIX: connect document upload, URL ingestion, polling, and deletion to the durable backend API.
 
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import toast from 'react-hot-toast'
 import { FileText, Globe2, Loader2, Trash2, UploadCloud } from 'lucide-react'
 import {
   deleteDocument,
   getJob,
-  listDocuments,
+  documentPage,
   uploadFile,
   uploadUrl,
   type DocumentRecord,
@@ -31,15 +31,22 @@ const KnowledgeBase = ({ admin }: { admin: boolean }) => {
   const [url, setUrl] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
-  const refreshDocuments = async () => {
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const requestNumber = useRef(0)
+  const refreshDocuments = async (cursor?: string) => {
+    const request = ++requestNumber.current
     setIsLoading(true)
     try {
-      setDocuments(await listDocuments())
+      const result = await documentPage(cursor)
+      if (request !== requestNumber.current) return
+      setDocuments(current => cursor ? [...new Map([...current, ...result.documents].map(d => [d.docId, d])).values()] : result.documents)
+      setNextCursor(result.nextCursor)
       setStatusError('')
     } catch {
+      if (request !== requestNumber.current) return
       setStatusError('The document list could not be loaded. Refresh to try again.')
     } finally {
-      setIsLoading(false)
+      if (request === requestNumber.current) setIsLoading(false)
     }
   }
 
@@ -154,7 +161,7 @@ const KnowledgeBase = ({ admin }: { admin: boolean }) => {
         <div>
           <p className="font-label text-xs font-bold uppercase tracking-widest text-primary">Knowledge Base</p>
           <h1 className="mt-1 text-3xl font-bold text-on-surface">Documents and Web Sources</h1>
-          <p className="mt-1 text-sm text-on-surface-variant">{documents.length} documents, {indexedChunks} chunks indexed</p>
+          <p className="mt-1 text-sm text-on-surface-variant">{documents.length} documents shown, {indexedChunks} chunks in view</p>
         </div>
         {isLoading && <Loader2 className="h-5 w-5 animate-spin text-primary" />}
       </header>
@@ -247,6 +254,8 @@ const KnowledgeBase = ({ admin }: { admin: boolean }) => {
           ))
         )}
       </section>
+      {nextCursor && <button type="button" disabled={isLoading} onClick={() => void refreshDocuments(nextCursor)}
+        className="rounded border px-4 py-2">Load more documents</button>}
     </div>
   )
 }

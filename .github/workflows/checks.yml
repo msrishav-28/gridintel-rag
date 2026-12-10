@@ -27,8 +27,22 @@ jobs:
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr-eng
-      - run: pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
         env:
           TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build -t smartops-ci .
+      - name: Verify native runtime as service user
+        run: |
+          docker run --rm --network none -e PYTHONPATH=. smartops-ci python tests/container_runtime.py
+      - name: Verify liveness and static frontend
+        run: |
+          docker run -d --name smartops-ci -p 18080:8000 -e ENVIRONMENT=development smartops-ci
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://localhost:18080/ping
+          curl --fail http://localhost:18080/ | grep -q 'id="root"'

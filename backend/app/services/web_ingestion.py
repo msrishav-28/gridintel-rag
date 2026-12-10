@@ -137,7 +137,7 @@ async def ingest_url(url: str, doc_id: str, job_id: str) -> dict[str, int | str 
             doc_id,
             page_title or url,
             source_type="webpage",
-            source_url=url,
+            source_url=base_url,
         )
 
         image_chunks: list[ChunkRecord] = []
@@ -158,7 +158,7 @@ async def ingest_url(url: str, doc_id: str, job_id: str) -> dict[str, int | str 
                             doc_id=doc_id,
                             doc_name=page_title or url,
                             source_type="webpage",
-                            source_url=url,
+                            source_url=base_url,
                             page_number=1,
                             chunk_index=image["image_index"],
                             section_heading=None,

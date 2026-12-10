@@ -29,6 +29,7 @@ class Citation(BaseModel):
     pageNumber: int | None = None
     chunkIndex: int | None = None
     relevanceScore: float | None = None
+    sourceUrl: str | None = None
     chunkPreview: str | None = None
     isImageChunk: bool | None = None
 

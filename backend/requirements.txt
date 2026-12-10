@@ -17,7 +17,8 @@ playwright==1.65.3
 transformers==5.26.0
 sentencepiece==0.2.3
 torch==2.15.0
-torchvision==0.29.2
+torchvision==0.29.1; sys_platform == "linux"
+torchvision==0.29.2; sys_platform != "linux"
 lancedb==0.42.1
 pyarrow==26.0.1
 google-genai==3.7.0

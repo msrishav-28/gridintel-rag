@@ -185,7 +185,13 @@ class DocumentProcessor:
                         file_bytes = await asyncio.to_thread(self._convert_legacy_word, file_bytes)
                     text_md, images = await self._parse_docx(file_bytes)
                 elif ext == ".txt":
-                    text_md, images = file_bytes.decode("utf-8", errors="replace"), []
+                    try:
+                        text_md = file_bytes.decode("utf-16" if file_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+                    except UnicodeDecodeError as exc:
+                        raise ValueError("Save the text file as UTF-8 or UTF-16 with a byte order mark.") from exc
+                    if "\x00" in text_md:
+                        raise ValueError("Expected a text file, received binary data.")
+                    images = []
                 else:
                     raise ValueError(f"Unsupported file type: {ext}")
                 chunks = await self._chunk_and_embed(text_md, doc_id, filename, source_type)

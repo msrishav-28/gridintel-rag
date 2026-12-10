@@ -132,6 +132,15 @@ export const getDocumentByHash = query({
   },
 });
 
+export const pageDocuments = query({
+  args: { cursor: v.optional(v.string()), limit: v.number() },
+  handler: async (ctx, args) => {
+    const result = await ctx.db.query("documents").order("desc")
+      .paginate({ cursor: args.cursor ?? null, numItems: Math.min(100, Math.max(1, args.limit)) });
+    return { documents: result.page, nextCursor: result.isDone ? null : result.continueCursor };
+  },
+});
+
 export const listDocuments = query({
   args: {},
   handler: async (ctx) => {

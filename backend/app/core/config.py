@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     RERANKER_PATH: str | None = None
 
     # LLM
+    REMOTE_FALLBACK_PROVIDERS: list[str] = Field(default_factory=list)
     DEFAULT_LLM_PROVIDER: str = Field(default="local")
     DEFAULT_LLM_MODEL: str = Field(default="")
     GEMINI_MODEL: str = ""
