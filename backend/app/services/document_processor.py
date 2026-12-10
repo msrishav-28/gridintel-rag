@@ -12,8 +12,6 @@ Parsing tiers:
 import asyncio
 import hashlib
 import io
-import shutil
-import subprocess
 import tempfile
 import logging
 import uuid
@@ -21,6 +19,7 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 
 import pyarrow as pa
+from app.services.legacy_word import parse_legacy_word
 from app.services.pdf_pages import iter_pages
 from app.services.page_ocr import recognize_page
 from pathlib import Path
@@ -180,9 +179,9 @@ class DocumentProcessor:
             if ext == ".pdf":
                 chunk_count, image_count = await self._index_pdf(file_bytes, doc_id, filename, job_id, indic_ocr)
             else:
-                if ext in (".docx", ".doc"):
-                    if ext == ".doc":
-                        file_bytes = await asyncio.to_thread(self._convert_legacy_word, file_bytes)
+                if ext == ".doc":
+                    text_md, images = await asyncio.to_thread(parse_legacy_word, file_bytes)
+                elif ext == ".docx":
                     text_md, images = await self._parse_docx(file_bytes)
                 elif ext == ".txt":
                     try:
@@ -283,20 +282,6 @@ class DocumentProcessor:
         return count, images
 
     # -- DOCX parsing -----------------------------------------------------------
-
-    @staticmethod
-    def _convert_legacy_word(data: bytes) -> bytes:
-        executable = shutil.which("soffice")
-        if not executable:
-            raise ValueError("Legacy Word conversion requires LibreOffice. Save the file as DOCX and retry.")
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "source.doc"
-            source.write_bytes(data)
-            profile = (Path(directory) / "profile").as_uri()
-            subprocess.run([executable, "-env:UserInstallation=" + profile, "--headless",
-                            "--convert-to", "docx", "--outdir", directory, str(source)],
-                           check=True, timeout=45, capture_output=True)
-            return source.with_suffix(".docx").read_bytes()
 
     async def _parse_docx(self, docx_bytes: bytes) -> tuple[str, list[dict]]:
         return await asyncio.to_thread(self._parse_docx_sync, docx_bytes)

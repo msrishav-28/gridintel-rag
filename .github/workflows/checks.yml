@@ -46,3 +46,26 @@ jobs:
           docker run -d --name smartops-ci -p 18080:8000 -e ENVIRONMENT=development smartops-ci
           curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://localhost:18080/ping
           curl --fail http://localhost:18080/ | grep -q 'id="root"'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify authenticated binary Word upload and cited table answers
+        timeout-minutes: 35
+        working-directory: frontend
+        run: |
+          npm ci
+          docker run -d --name convex-word-ci -p 127.0.0.1:3210:3210 -e DO_NOT_REQUIRE_SSL=1 -e CONVEX_CLOUD_ORIGIN=http://127.0.0.1:3210 ghcr.io/get-convex/convex-backend:latest
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:3210/version
+          export CONVEX_SELF_HOSTED_URL=http://127.0.0.1:3210
+          export CONVEX_SELF_HOSTED_ADMIN_KEY="$(docker exec convex-word-ci ./generate_admin_key.sh)"
+          echo "::add-mask::$CONVEX_SELF_HOSTED_ADMIN_KEY"
+          npx convex deploy --yes
+          export DOC_TEST_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$DOC_TEST_TOKEN"
+          digest="$(printf %s "$DOC_TEST_TOKEN" | sha256sum | cut -d' ' -f1)"
+          docker run -d --network host --name word-api -e ENVIRONMENT=production -e ENABLE_VISION=false -e OMP_NUM_THREADS=2 -e MKL_NUM_THREADS=2 -e CONVEX_URL="$CONVEX_SELF_HOSTED_URL" -e CONVEX_ADMIN_KEY="$CONVEX_SELF_HOSTED_ADMIN_KEY" -e ACCESS_TOKENS="{\"$digest\":[\"synthetic-admin\",\"administrator\"]}" smartops-ci
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/ping
+          docker exec -e DOC_TEST_TOKEN word-api python tests/hosted_word.py
+      - name: Diagnose failed Word acceptance
+        if: failure()
+        run: docker logs --tail 80 word-api 2>&1 || true

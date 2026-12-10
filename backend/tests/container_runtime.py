@@ -1,6 +1,5 @@
 """Exercise the production image's native dependencies without provider accounts."""
 import asyncio
-import io
 import subprocess
 import tempfile
 from pathlib import Path
@@ -10,7 +9,7 @@ from docx import Document
 from playwright.async_api import async_playwright
 from torchvision.ops import nms
 
-from app.services.document_processor import DocumentProcessor
+from app.services.legacy_word import parse_legacy_word
 
 
 async def main():
@@ -34,10 +33,9 @@ async def main():
                         str(directory / "original.docx")], check=True, timeout=60)
         doc = (directory / "original.doc").read_bytes()
         assert doc.startswith(bytes.fromhex("d0cf11e0"))
-        converted = DocumentProcessor._convert_legacy_word(doc)
-        restored = Document(io.BytesIO(converted))
-        assert restored.paragraphs[0].text == "Synthetic training cabinet"
-        assert restored.tables[0].cell(0, 1).text == "Violet"
+        text, _images = parse_legacy_word(doc)
+        assert "Synthetic training cabinet" in text, text
+        assert "Cabinet | Violet" in text, text
     print("PASS native torchvision, headless Chromium and legacy Word paragraph/table round trip")
 
 
