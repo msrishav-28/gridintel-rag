@@ -27,7 +27,7 @@ WORKDIR /app
 
 # Install system dependencies for production
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    tesseract-ocr libreoffice-writer libgl1 \
+    tesseract-ocr libreoffice-writer libgl1 libatomic1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
