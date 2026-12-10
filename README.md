@@ -1,5 +1,8 @@
 # POWERGRID SmartOps
 
+**Deployment status.** The hosted frontend is online. Railway is on hold, so hosted document uploads and chat are unavailable. A free local demo is supported. Hosting the existing backend exceeds Railway Free memory. See the [release status and free hosting options](docs/engagement/STATUS.md).
+
+
 SmartOps indexes a shared document library and answers questions with source references. Administrators add PDFs, Word files, UTF-8 text and public web pages. Readers search the shared library and have individual chat histories. This access model assumes everyone admitted to the library may read every document.
 
 ## Run locally

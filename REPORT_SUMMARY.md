@@ -1,5 +1,8 @@
 # Report Summary
 
+This summary describes the original project report. For current hosting, verified capabilities, and the free-demo decision, see the [release status](docs/engagement/STATUS.md).
+
+
 - Project name identified: POWERGRID SmartOps Assistant
 - Main technologies detected: React, TypeScript, Vite, Tailwind CSS, Zustand, Axios, FastAPI, Pydantic, Convex, LanceDB, FlagEmbedding BGE-M3, Sentence Transformers, Florence-2, Gemini, Groq, Hugging Face, Railway, and Vercel.
 - Major modules included in report: dashboard, assistant chat, knowledge base upload and URL ingestion, settings, FastAPI routes, document processing, web ingestion, vector store, RAG engine, LLM provider service, Convex persistence, middleware/security, and catalog ingestion utility.

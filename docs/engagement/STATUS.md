@@ -1,5 +1,14 @@
 # GridIntel audit and delivery plan
 
+## Current release decision — 10 December 2026
+
+Railway deployment and paid hosting are on hold at the owner's request. The Vercel frontend serves the sign-in screen. The private Convex development deployment answered its document-page query. The frontend has no hosted FastAPI backend connected, so authenticated upload, OCR, retrieval and chat are unavailable on the public site. Earlier browser journeys used a local application server and private hosted Convex. [Hosted frontend](https://gridintel-smartops.vercel.app)
+
+Railway Free provides 0.5 GB RAM per service and a 0.5 GB volume. The current local-model backend exceeded 2 GB of working memory on staging. Moving PaddleOCR alone leaves the embedder, reranker and reader on the backend. A free portfolio demonstration can run FastAPI locally with existing hardware and Convex within its free allowances. A hosted experiment could use Hugging Face CPU Basic with 2 cores, 16 GB RAM and 50 GB ephemeral disk. It would need sleep/cold-start handling and a tested way to restore the LanceDB index after storage loss. Limit such a trial to synthetic documents and local inference to avoid provider charges. Neither deployment nor a capacity test on Spaces has been performed. [Railway limits](https://docs.railway.com/pricing/plans) · [Spaces resources and lifecycle](https://huggingface.co/docs/hub/spaces-overview) · [Convex pricing](https://www.convex.dev/pricing)
+
+Hosted CI built the Linux image after adding libatomic1. The backend and frontend checks passed. The native runtime acceptance step failed with IndexError, so container acceptance and hosted end-to-end testing remain open. Remaining production gates include persistent backend capacity, production credentials and origin configuration, restore of authoritative data, sustained mixed-user load on target hardware and live qualification of each enabled optional OCR provider. [Hosted CI results](https://github.com/msrishav-28/gridintel-rag/actions/runs/48529121454)
+
+
 5 December 2026 · Starting commit `52472da` · Phase 1–3 assessment
 
 **Decision: keep the existing stack and hold public release.** The owner confirms this is a fresh project. The highest priorities are controlling who can access documents and making the app tell the truth when saving or indexing fails. No customer incident was observed. Historical browser credentials need private review before any deployment.

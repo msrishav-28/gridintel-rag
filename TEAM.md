@@ -1,5 +1,8 @@
 # Team development guide
 
+Treat public end-to-end release as pending. Use synthetic documents for local acceptance, preserve the no-paid-hosting decision and consult the [current release gates](docs/engagement/STATUS.md) before deployment.
+
+
 Use the [setup and hosting guide](README.md) for configuration and the [audit ledger](docs/engagement/LEDGER.md) for release evidence.
 
 Backend changes affecting access, ingestion or retrieval should pass the backend regression suite. Check that a failed replacement leaves the prior document searchable. Changes to Convex require synchronization with the private staging deployment. Chat histories belong to individual identities. All admitted users share the document library.

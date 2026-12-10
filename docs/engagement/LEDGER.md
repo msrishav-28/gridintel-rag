@@ -1,5 +1,8 @@
 # Evidence and open findings
 
+**Latest evidence.** The frontend is live, the private hosted Convex query passed, and Linux image build succeeded. Native runtime acceptance failed. Railway deployment is on hold. See the [current release decision and CI evidence](STATUS.md).
+
+
 5 December 2026 · Local checkout at `52472da`. Source findings describe reachable code paths. Live exposure and customer impact were not tested.
 
 | Priority | Finding and evidence | Required proof before closure |

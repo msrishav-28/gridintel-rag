@@ -1,5 +1,8 @@
 # SmartOps production engineering plan
 
+**Execution status.** The owner has deferred paid infrastructure. The Linux image builds, its native runtime acceptance remains open, and the hosted UI awaits a backend. Use the [current release record](STATUS.md) for verified results and free-demo options.
+
+
 **Decision record, 5 December 2026.** Keep the existing stack for a shared-library, invited-user portfolio release with one backend replica. Revisit the decision when availability, privacy, corpus size, budget or concurrency requirements change. This is a proposed implementation backlog. Earlier test results are the baseline, not release approval.
 
 ## Ownership and deployment
