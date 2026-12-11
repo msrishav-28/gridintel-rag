@@ -54,7 +54,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          docker run -d --name convex-word-ci -p 127.0.0.1:3210:3210 -e DO_NOT_REQUIRE_SSL=1 -e CONVEX_CLOUD_ORIGIN=http://127.0.0.1:3210 ghcr.io/get-convex/convex-backend:latest
+          docker run -d --name convex-word-ci -p 127.0.0.1:3210:3210 -e DO_NOT_REQUIRE_SSL=1 -e CONVEX_CLOUD_ORIGIN=http://127.0.0.1:3210 ghcr.io/convex/convex-backend:latest
           curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:3210/version
           export CONVEX_SELF_HOSTED_URL=http://127.0.0.1:3210
           export CONVEX_SELF_HOSTED_ADMIN_KEY="$(docker exec convex-word-ci ./generate_admin_key.sh)"
