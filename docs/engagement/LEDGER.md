@@ -1,7 +1,8 @@
-# Evidence and open findings
+# Historical audit ledger
 
-**Latest evidence.** The frontend is live, the private hosted Convex query passed, and Linux image build succeeded. Native runtime acceptance failed. Railway deployment is on hold. See the [current release decision and CI evidence](STATUS.md).
+This record preserves the findings and measurements from the original audit. File references and present-tense descriptions refer to the baseline revision. For verified fixes and outstanding release work, see the [release status](STATUS.md).
 
+## Initial findings
 
 5 December 2026 · Local checkout at `52472da`. Source findings describe reachable code paths. Live exposure and customer impact were not tested.
 
@@ -22,7 +23,7 @@
 
 The owner reports all features failed in use. No historical logs or failed input were supplied. The source trace identifies multiple independent breaks that could produce that experience.
 
-| User action | Evidence from the current revision | Status |
+| User action | Evidence at the baseline revision | Status |
 |---|---|---|
 | Upload a file and watch it finish | File uploads construct document and job arguments with optional fields explicitly set to Python None. The corresponding Convex validators permit absent values or the declared type. The backend suppresses database errors, so a file can be accepted without a job to poll. The screen starts polling in an unobserved promise. A polling error exits before it replaces the pending status. See `convex_service.py` methods create_document and create_job, `convex/documents.ts`, `convex/jobs.ts` and `KnowledgeBase.tsx:45`. | Contract mismatch established by source comparison. Actual upload and job completion unverified. |
 | Reopen a conversation | Each user message supplies citations, provider and duration as None by default to a mutation expecting optional typed values. A write failure can be swallowed before an optimistic exchange is displayed. See `convex_service.py` append_message, `convex/chat.ts` appendMessage and `chatStore.ts` sendMessage. | Source-level failure path. No persistent conversation demonstrated. |
@@ -41,5 +42,4 @@ The owner reports all features failed in use. No historical logs or failed input
 | Tool and test inventory | Git, GitHub CLI, Node, npm, Railway CLI and Vercel CLI available. Python launcher reported no installed runtimes. Docker absent from command lookup. GitHub, Vercel, design and other connector tools are advertised by the session. Account ownership, target projects, design entitlements and billing unverified. |
 | Runtime support check | Docker uses Node 20 for building, now listed as end of life. Python 3.11 receives security fixes through October 2027. Verify ML package compatibility before moving Python. [Node.js](https://nodejs.org/en/about/eol) · [Python](https://devguide.python.org/versions/index.html) |
 
-Backend import/start, Convex function execution, production-like integration, API authorization tests, model output, provider charges, dependency reachability, Python vulnerabilities, coverage, accessibility, page speed, restoration and deployment remain unmeasured. The Word report was inventoried via its companion summary, and its embedded content was outside the text-blob scan. No paid service, production endpoint, domain, hosted record or private document was used to verify these findings.
-See the implementation and staging update in STATUS.md for evidence collected after this baseline.
+Backend import/start, Convex function execution, production-like integration, API authorization tests, model output, provider charges, dependency reachability, Python vulnerabilities, coverage, accessibility, page speed, restoration and deployment were unmeasured at baseline. The Word report was inventoried via its companion summary, and its embedded content was outside the text-blob scan. No paid service, production endpoint, domain, hosted record or private document was used to verify these findings.
