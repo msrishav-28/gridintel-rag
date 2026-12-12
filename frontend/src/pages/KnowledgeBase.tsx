@@ -1,13 +1,13 @@
 // CODEX-FIX: connect document upload, URL ingestion, polling, and deletion to the durable backend API.
 
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import toast from 'react-hot-toast'
 import { FileText, Globe2, Loader2, Trash2, UploadCloud } from 'lucide-react'
 import {
   deleteDocument,
   getJob,
-  listDocuments,
+  documentPage,
   uploadFile,
   uploadUrl,
   type DocumentRecord,
@@ -23,18 +23,30 @@ const statusIcon: Record<string, string> = {
   failed: '❌',
 }
 
-const KnowledgeBase = () => {
+const KnowledgeBase = ({ admin }: { admin: boolean }) => {
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [jobs, setJobs] = useState<Record<string, Job>>({})
+  const [statusError, setStatusError] = useState('')
+  const [indicOcr, setIndicOcr] = useState(false)
   const [url, setUrl] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
-  const refreshDocuments = async () => {
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const requestNumber = useRef(0)
+  const refreshDocuments = async (cursor?: string) => {
+    const request = ++requestNumber.current
     setIsLoading(true)
     try {
-      setDocuments(await listDocuments())
+      const result = await documentPage(cursor)
+      if (request !== requestNumber.current) return
+      setDocuments(current => cursor ? [...new Map([...current, ...result.documents].map(d => [d.docId, d])).values()] : result.documents)
+      setNextCursor(result.nextCursor)
+      setStatusError('')
+    } catch {
+      if (request !== requestNumber.current) return
+      setStatusError('The document list could not be loaded. Refresh to try again.')
     } finally {
-      setIsLoading(false)
+      if (request === requestNumber.current) setIsLoading(false)
     }
   }
 
@@ -46,7 +58,18 @@ const KnowledgeBase = () => {
     let keepPolling = true
     while (keepPolling) {
       await new Promise((resolve) => setTimeout(resolve, 3000))
-      const job = await getJob(jobId)
+      let job: Job
+      try {
+        job = await getJob(jobId)
+      } catch {
+        setStatusError("Job status unavailable. Refresh the library to check progress.")
+        setJobs((state) => {
+          const next = { ...state }
+          delete next[jobId]
+          return next
+        })
+        return
+      }
       setJobs((state) => ({ ...state, [jobId]: job }))
       keepPolling = job.status === 'pending' || job.status === 'processing'
       if (!keepPolling) {
@@ -60,7 +83,11 @@ const KnowledgeBase = () => {
 
   const onDrop = async (acceptedFiles: File[]) => {
     for (const file of acceptedFiles) {
-      const result = await uploadFile(file)
+      let result
+      try { result = await uploadFile(file, indicOcr && file.name.toLowerCase().endsWith('.pdf')) } catch {
+        setStatusError("Could not queue " + file.name)
+        continue
+      }
       const placeholder: Job = {
         jobId: result.job_id,
         docId: result.doc_id,
@@ -93,7 +120,11 @@ const KnowledgeBase = () => {
       toast.error('Enter a valid http/https URL')
       return
     }
-    const result = await uploadUrl(trimmed)
+    let result
+    try { result = await uploadUrl(trimmed) } catch {
+      setStatusError("Could not queue this URL.")
+      return
+    }
     const placeholder: Job = {
       jobId: result.job_id,
       docId: result.doc_id,
@@ -130,11 +161,17 @@ const KnowledgeBase = () => {
         <div>
           <p className="font-label text-xs font-bold uppercase tracking-widest text-primary">Knowledge Base</p>
           <h1 className="mt-1 text-3xl font-bold text-on-surface">Documents and Web Sources</h1>
-          <p className="mt-1 text-sm text-on-surface-variant">{documents.length} documents, {indexedChunks} chunks indexed</p>
+          <p className="mt-1 text-sm text-on-surface-variant">{documents.length} documents shown, {indexedChunks} chunks in view</p>
         </div>
         {isLoading && <Loader2 className="h-5 w-5 animate-spin text-primary" />}
       </header>
 
+      {statusError && <p role="alert">{statusError}</p>}
+      {admin && <>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={indicOcr} onChange={event => setIndicOcr(event.target.checked)} />
+        Allow Sarvam to process scanned or complex Indic pages in my PDF uploads
+      </label>
       <section className="grid gap-4 lg:grid-cols-[1fr_420px]">
         <div
           {...getRootProps()}
@@ -168,6 +205,8 @@ const KnowledgeBase = () => {
           </button>
         </form>
       </section>
+
+      </>}
 
       {activeJobs.length > 0 && (
         <section className="rounded-lg bg-surface-container-lowest p-4 shadow-sm">
@@ -203,18 +242,20 @@ const KnowledgeBase = () => {
                   <span>{document.imageCount ?? 0} images</span>
                 </div>
               </div>
-              <button
+              {admin && <button
                 type="button"
                 onClick={() => void removeDocument(document.docId)}
                 className="rounded-lg p-2 text-error hover:bg-error-container"
                 title="Delete document"
               >
                 <Trash2 className="h-4 w-4" />
-              </button>
+              </button>}
             </article>
           ))
         )}
       </section>
+      {nextCursor && <button type="button" disabled={isLoading} onClick={() => void refreshDocuments(nextCursor)}
+        className="rounded border px-4 py-2">Load more documents</button>}
     </div>
   )
 }

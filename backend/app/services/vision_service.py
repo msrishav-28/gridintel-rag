@@ -35,16 +35,16 @@ class VisionService:
             logger.info("Loading vision model %s", model_id)
             import time
             import torch
-            from transformers import AutoModelForCausalLM, AutoProcessor
+            from transformers import Florence2ForConditionalGeneration, AutoProcessor
 
             started = time.time()
             device = "cuda" if torch.cuda.is_available() else "cpu"
             dtype = torch.float16 if device == "cuda" else torch.float32
-            self._processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
-            self._model = AutoModelForCausalLM.from_pretrained(
+            self._processor = AutoProcessor.from_pretrained(model_id, revision=self._settings.VISION_REVISION)
+            self._model = Florence2ForConditionalGeneration.from_pretrained(
                 model_id,
-                torch_dtype=dtype,
-                trust_remote_code=True,
+                dtype=dtype,
+                revision=self._settings.VISION_REVISION,
             ).to(device)
             self._device = device
             logger.info(
@@ -75,7 +75,7 @@ class VisionService:
 
             results: list[str] = []
 
-            inputs = self._processor(text="<OCR>", images=image, return_tensors="pt").to(self._device)
+            inputs = self._processor(text="<OCR>", images=image, return_tensors="pt").to(self._device, self._model.dtype)
             with torch.no_grad():
                 ids = self._model.generate(
                     input_ids=inputs["input_ids"],
@@ -91,7 +91,7 @@ class VisionService:
                 text="<DETAILED_CAPTION>",
                 images=image,
                 return_tensors="pt",
-            ).to(self._device)
+            ).to(self._device, self._model.dtype)
             with torch.no_grad():
                 ids = self._model.generate(
                     input_ids=inputs["input_ids"],
@@ -126,8 +126,6 @@ class VisionService:
         image_index: int,
         context_text: str = "",
     ) -> str:
-        if not self._settings.ENABLE_VISION:
-            return ""
         return await asyncio.to_thread(
             self._describe_sync,
             image_bytes,

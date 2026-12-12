@@ -79,8 +79,7 @@ class VectorStore:
                         "LanceDB embedding dimension mismatch: stored=%s current=1024",
                         stored_dim,
                     )
-                    await asyncio.to_thread(self._db.drop_table, self.TABLE_NAME)
-                    await self._create_table()
+                    raise RuntimeError("Stored vectors require an explicit index migration.")
             logger.info(
                 "LanceDB table %s opened with %s rows",
                 self.TABLE_NAME,
@@ -125,13 +124,31 @@ class VectorStore:
         if not chunks:
             return
         self._ensure_ready()
+        if any(chunk.doc_id != chunks[0].doc_id for chunk in chunks):
+            raise ValueError("Atomic replacement requires one document per batch")
         records = [chunk.model_dump() for chunk in chunks]
-        await asyncio.to_thread(
-            lambda: self._table.merge_insert("chunk_id")
-            .when_matched_update_all()
-            .when_not_matched_insert_all()
-            .execute(records)
-        )
+        await asyncio.to_thread(self._replace_document, chunks[0].doc_id, records)
+
+    def _replace_document(self, doc_id, records):
+        self._table.merge_insert("chunk_id").when_matched_update_all().when_not_matched_insert_all().when_not_matched_by_source_delete(
+            "doc_id = '" + doc_id.replace("'", "''") + "'"
+        ).execute(records)
+
+    async def publish_staged(self, doc_id, path):
+        import pyarrow as pa
+
+        self._ensure_ready()
+        def publish():
+            with pa.memory_map(path, "r") as source, pa.ipc.open_stream(source) as reader:
+                self._replace_document(doc_id, reader)
+        await asyncio.to_thread(publish)
+
+    async def published_counts(self, doc_id, job_id):
+        clause = "doc_id = '" + doc_id.replace("'", "''") + "' AND starts_with(chunk_id, '" + job_id.replace("'", "''") + ":')"
+        count = await asyncio.to_thread(self._table.count_rows, clause)
+        if count:
+            images = await asyncio.to_thread(self._table.count_rows, clause + " AND chunk_type = 'image_description'")
+            return count, images
 
     async def delete_by_doc_id(self, doc_id: str) -> int:
         """Delete all chunks for a document. Returns deleted row count."""
@@ -143,15 +160,6 @@ class VectorStore:
         deleted = before - after
         logger.info("Deleted %s chunks for doc_id=%s", deleted, doc_id)
         return deleted
-
-    async def delete_all(self) -> None:
-        """Wipe the entire table. Used before a full reindex."""
-        if self._db is None:
-            raise RuntimeError("LanceDB connection is not initialized")
-        await asyncio.to_thread(self._db.drop_table, self.TABLE_NAME)
-        await self._create_table()
-        self._ready = True
-        logger.warning("lancedb_table_wiped_for_reindex")
 
     # -- Read -------------------------------------------------------------------
 

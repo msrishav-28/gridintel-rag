@@ -16,6 +16,9 @@ from app.core.config import get_settings
 
 def setup_logging() -> None:
     settings = get_settings()
+    # Signed file URLs are credentials; suppress transport-level request logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.basicConfig(
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stdout,

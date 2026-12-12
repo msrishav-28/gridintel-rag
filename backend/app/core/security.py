@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from contextvars import ContextVar
 import ipaddress
 import secrets
 import time
@@ -54,7 +56,7 @@ def _is_exempt_path(path: str) -> bool:
         "/openapi.json",
         "/docs",
         "/redoc",
-        f"{API_PREFIX}/health",
+
     }
 
 
@@ -74,24 +76,38 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 
+current_user: ContextVar[str] = ContextVar("current_user")
+
+
 async def enforce_api_key(request: Request) -> None:
-    if not settings.BACKEND_API_KEY or _is_exempt_path(request.url.path):
+    if _is_exempt_path(request.url.path):
         return
-    incoming_key = request.headers.get(API_KEY_HEADER) or request.headers.get(API_KEY_HEADER.lower())
-    if not incoming_key or not secrets.compare_digest(incoming_key, settings.BACKEND_API_KEY):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing API key",
-        )
+    if request.url.path == f"{API_PREFIX}/admin/reindex":
+        # This endpoint separately validates the server-only maintenance credential.
+        return
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    identity = settings.ACCESS_TOKENS.get(hashlib.sha256(token.encode()).hexdigest())
+    if scheme.lower() != "bearer" or not token or not identity:
+        raise HTTPException(status_code=401, detail="Sign in with your personal access token")
+    user_id, role = identity
+    if not user_id or role not in {"reader", "administrator"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    if request.method not in {"GET", "HEAD"} and (
+        request.url.path.startswith(f"{API_PREFIX}/documents") or request.url.path == f"{API_PREFIX}/settings"
+    ) and role != "administrator":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    current_user.set(user_id)
+    request.state.role = role
+    request.state.rate_subject = user_id
 
 
 async def enforce_rate_limit(request: Request) -> None:
     if not settings.ENABLE_RATE_LIMITING or _is_exempt_path(request.url.path):
         return
     allowed, retry_after = await rate_limiter.check(
-        key=f"{get_client_ip(request)}:{request.url.path}",
+        key=("read:" if request.method == "GET" else "write:") + getattr(request.state, "rate_subject", get_client_ip(request)),
         now=time.time(),
-        max_requests=settings.RATE_LIMIT_REQUESTS,
+        max_requests=settings.RATE_LIMIT_REQUESTS * (30 if request.method == "GET" else 1),
         window_seconds=settings.RATE_LIMIT_WINDOW,
     )
     if not allowed:

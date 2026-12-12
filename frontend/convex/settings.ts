@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation as mutation, internalQuery as query } from "./_generated/server";
 import { v } from "convex/values";
 
 // CODEX-FIX: store runtime AI settings in Convex for durable frontend/backend configuration.

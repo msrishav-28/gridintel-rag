@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Activity, Bot, Database, FileText, Settings } from 'lucide-react'
-import { getHealth, listChatSessions, listDocuments, type ChatSession, type DocumentRecord, type HealthResponse } from '../lib/api'
+import { documentPage, getHealth, listChatSessions, type ChatSession, type DocumentRecord, type HealthResponse } from '../lib/api'
 
 const Home = () => {
   const navigate = useNavigate()
@@ -11,15 +11,20 @@ const Home = () => {
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [sessions, setSessions] = useState<ChatSession[]>([])
 
+  const [loaded, setLoaded] = useState({ docs: false, sessions: false })
+  const [error, setError] = useState(false)
+
   useEffect(() => {
     const load = async () => {
       const [healthResult, docsResult, sessionsResult] = await Promise.allSettled([
         getHealth(),
-        listDocuments(),
+        documentPage(undefined, 6),
         listChatSessions(),
       ])
+      setLoaded({ docs: docsResult.status === 'fulfilled', sessions: sessionsResult.status === 'fulfilled' })
+      setError([healthResult, docsResult, sessionsResult].some(result => result.status === 'rejected'))
       if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
-      if (docsResult.status === 'fulfilled') setDocuments(docsResult.value)
+      if (docsResult.status === 'fulfilled') setDocuments(docsResult.value.documents)
       if (sessionsResult.status === 'fulfilled') setSessions(sessionsResult.value)
     }
     void load()
@@ -53,21 +58,22 @@ const Home = () => {
         </div>
       </section>
 
+      {error && <p role="alert">Some dashboard data is unavailable. Refresh to try again.</p>}
       <section className="grid gap-4 md:grid-cols-4">
-        <SummaryCard icon={<Activity />} label="API Status" value={health?.status ?? 'offline'} />
-        <SummaryCard icon={<Database />} label="LanceDB Rows" value={String(health?.components.lancedb?.row_count ?? 0)} />
-        <SummaryCard icon={<FileText />} label="Documents" value={String(documents.length)} />
-        <SummaryCard icon={<Bot />} label="Chat Sessions" value={String(sessions.length)} />
+        <SummaryCard icon={<Activity />} label="API Status" value={health?.status ?? 'unknown'} />
+        <SummaryCard icon={<Database />} label="LanceDB Rows" value={String(health?.components.lancedb?.row_count ?? '—')} />
+        <SummaryCard icon={<FileText />} label="Recent documents shown" value={loaded.docs ? String(documents.length) : '—'} />
+        <SummaryCard icon={<Bot />} label="Recent chat sessions" value={loaded.sessions ? String(sessions.length) : '—'} />
       </section>
 
       <section className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <div className="rounded-lg bg-surface-container-lowest p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-bold text-on-surface">Recently Indexed</h2>
+            <h2 className="font-bold text-on-surface">Recent documents</h2>
             <button onClick={() => navigate('/knowledge-base')} className="text-sm font-bold text-primary">Open</button>
           </div>
           <div className="space-y-3">
-            {documents.slice(0, 6).map((document) => (
+            {documents.map((document) => (
               <div key={document.docId} className="flex items-center gap-3 rounded-lg bg-surface-container-low p-3">
                 <FileText className="h-4 w-4 text-primary" />
                 <div className="min-w-0 flex-1">
@@ -76,7 +82,7 @@ const Home = () => {
                 </div>
               </div>
             ))}
-            {documents.length === 0 && <p className="text-sm text-on-surface-variant">No sources indexed yet.</p>}
+            {loaded.docs && documents.length === 0 && <p className="text-sm text-on-surface-variant">No sources added yet.</p>}
           </div>
         </div>
 
@@ -89,8 +95,8 @@ const Home = () => {
             <Row label="Convex" value={health?.components.convex?.status ?? 'unknown'} />
             <Row label="Embedding" value={health?.components.embedding_model?.status ?? 'unknown'} />
             <Row label="Vision" value={health?.components.vision_model?.status ?? 'unknown'} />
-            <Row label="Chunks" value={String(stats.chunks)} />
-            <Row label="Images" value={String(stats.images)} />
+            <Row label="Chunks in displayed sources" value={loaded.docs ? String(stats.chunks) : '—'} />
+            <Row label="Images in displayed sources" value={loaded.docs ? String(stats.images) : '—'} />
           </div>
         </div>
       </section>

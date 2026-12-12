@@ -4,7 +4,7 @@ import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from
 import toast from 'react-hot-toast'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api/v1'
-const API_KEY = import.meta.env.VITE_BACKEND_API_KEY as string | undefined
+export const accessTokenKey = 'gridintel.personalAccessToken'
 const RETRY_DELAYS_MS = [2000, 4000, 8000] as const
 
 interface RetryRequestConfig extends InternalAxiosRequestConfig {
@@ -44,7 +44,8 @@ export const api = axios.create({
 api.interceptors.request.use((config) => {
   const headers = AxiosHeaders.from(config.headers)
   headers.set('X-Request-ID', createRequestId())
-  if (API_KEY) headers.set('X-API-Key', API_KEY)
+  const token = sessionStorage.getItem(accessTokenKey)
+  if (token) headers.set('Authorization', 'Bearer ' + token)
   config.headers = headers
   return config
 })
@@ -55,7 +56,7 @@ api.interceptors.response.use(
     const response = error.response
     const config = error.config as RetryRequestConfig | undefined
 
-    if (response?.status === 503 && config) {
+    if (response?.status === 503 && config?.method === 'get') {
       const retryCount = config.__retryCount ?? 0
       if (retryCount < RETRY_DELAYS_MS.length) {
         config.__retryCount = retryCount + 1
@@ -64,7 +65,9 @@ api.interceptors.response.use(
       }
       toast.error('Backend is starting up...')
     } else if (response?.status === 401) {
-      toast.error('API key invalid or missing')
+      sessionStorage.removeItem(accessTokenKey)
+      window.dispatchEvent(new Event('gridintel-sign-out'))
+      toast.error('Your access token was rejected')
     } else if (response?.status === 429) {
       const retryAfter = String(response.headers['retry-after'] ?? '')
       toast.error(`Rate limit - retry in ${retryAfter || 'a few'}s`)
@@ -93,6 +96,7 @@ export interface Citation {
   pageNumber?: number | null
   chunkIndex?: number | null
   relevanceScore?: number | null
+  sourceUrl?: string | null
   chunkPreview?: string | null
   isImageChunk?: boolean | null
 }
@@ -189,9 +193,10 @@ export interface ChatMessageRecord {
   createdAt: number
 }
 
-export async function uploadFile(file: File): Promise<UploadResult> {
+export async function uploadFile(file: File, indicOcr = false): Promise<UploadResult> {
   const formData = new FormData()
   formData.append('file', file)
+  if (indicOcr) formData.append('indic_ocr', 'true')
   const response = await api.post<UploadResult>('/documents/upload', formData)
   return response.data
 }
@@ -217,6 +222,11 @@ export async function queryRag(
 export async function getJob(jobId: string): Promise<Job> {
   const response = await api.get<Job>(`/jobs/${jobId}`)
   return response.data
+}
+
+export async function documentPage(cursor?: string, limit = 30) {
+  const result = await api.get<{documents: DocumentRecord[]; nextCursor: string | null}>('/documents/page', { params: { cursor, limit } })
+  return result.data
 }
 
 export async function listDocuments(): Promise<DocumentRecord[]> {

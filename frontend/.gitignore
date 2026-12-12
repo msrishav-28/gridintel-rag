@@ -22,4 +22,4 @@ Thumbs.db
 
 # Convex
 .convex/
-convex/_generated/
+# Track generated Convex bindings for clean CI builds.

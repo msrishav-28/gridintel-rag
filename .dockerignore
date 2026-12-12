@@ -1,0 +1,8 @@
+.git
+**/.env*
+**/.venv
+**/node_modules
+**/data
+**/__pycache__
+frontend/dist
+/Internship_Project_Report.docx

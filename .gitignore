@@ -94,7 +94,6 @@ data/
 # Convex
 .convex/
 convex/.env.local
-frontend/convex/_generated/
 frontend/.env.local
 
 # LanceDB
@@ -107,3 +106,4 @@ frontend/dist/
 
 # Vercel
 .vercel
+/Internship_Project_Report.docx
