@@ -1,12 +1,7 @@
-# Report Summary
+# Internship report summary
 
-This summary describes the original project report. For current hosting, verified capabilities, and the free-demo decision, see the [release status](docs/engagement/STATUS.md).
+The POWERGRID SmartOps Assistant internship report describes how a team can turn PDFs, Word documents, text files and public web pages into a searchable collection. It follows a question from the chat screen through evidence retrieval to an answer with source references.
 
+The report covers the dashboard, knowledge base, assistant and settings, along with document processing, storage, provider selection and testing. Its hosted Word example checks whether the assistant can distinguish two cabinet entries and cite the matching table row.
 
-- Project name identified: POWERGRID SmartOps Assistant
-- Main technologies detected: React, TypeScript, Vite, Tailwind CSS, Zustand, Axios, FastAPI, Pydantic, Convex, LanceDB, FlagEmbedding BGE-M3, Sentence Transformers, Florence-2, Gemini, Groq, Hugging Face, Railway, and Vercel.
-- Major modules included in report: dashboard, assistant chat, knowledge base upload and URL ingestion, settings, FastAPI routes, document processing, web ingestion, vector store, RAG engine, LLM provider service, Convex persistence, middleware/security, and catalog ingestion utility.
-- The report avoids source code, raw implementation dumps, secrets, API keys, passwords, and private token values.
-- Assumptions/placeholders used: student name, department, institution, guide/mentor name, duration, date, place, and signatures are placeholders because they were not present in the project folder.
-- The internship report is maintained locally and excluded from Git and Docker build contexts.
-- Companion summary file: C:\Users\user\Documents\New project\powergrid RAG\REPORT_SUMMARY.md
+The editable Word report is maintained locally as `Internship_Project_Report.docx` and excluded from Git and Docker builds. For the technical design and subsequent test results, see the [architecture guide](docs/ARCHITECTURE.md) and [release record](docs/engagement/STATUS.md).

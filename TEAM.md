@@ -1,12 +1,30 @@
-# Team development guide
+# Developer guide
 
-Treat public end-to-end release as pending. Use synthetic documents for local acceptance, preserve the no-paid-hosting decision and consult the [current release gates](docs/engagement/STATUS.md) before deployment.
+Start with [local setup](docs/SETUP.md) and the [architecture](docs/ARCHITECTURE.md). The UI is in [frontend/src](frontend/src), database functions in [frontend/convex](frontend/convex), API and ingestion code in [backend/app](backend/app), and regression fixtures in [backend/tests](backend/tests).
 
+## Check a change
 
-Use the [setup and hosting guide](README.md) for configuration and the [audit ledger](docs/engagement/LEDGER.md) for release evidence.
+From `frontend`, run the browser and Convex checks separately.
 
-Backend changes affecting access, ingestion or retrieval should pass the backend regression suite. Check that a failed replacement leaves the prior document searchable. Changes to Convex require synchronization with the private staging deployment. Chat histories belong to individual identities. All admitted users share the document library.
+```sh
+npm ci
+npm run lint
+npm run build
+npx tsc --noEmit -p convex/tsconfig.json
+npm audit
+```
 
-Frontend changes should pass lint and the production build. Use a personal reader and a separate administrator for browser acceptance. Keep the Convex admin credential, provider keys and maintenance key outside browser configuration.
+From `backend`, using the configured Python environment and English Tesseract data, run the regression suite.
 
-Before release, run the private staging journey, including the last-page citation and absent-answer checks. Use synthetic documents for third-party OCR acceptance and obtain permission before sending confidential material. The owner controls production deployment.
+```sh
+python -m unittest discover -s tests
+```
+
+The [CI workflow](.github/workflows/checks.yml) builds the root Dockerfile, checks native dependencies as the service user, serves the bundled UI, and exercises an authenticated binary Word upload against disposable Convex. It verifies the answers and the table rows supporting them.
+
+## Review a change
+
+- **Access or settings** — use separate reader and administrator identities. Check permitted actions, private chat history and whether saved preferences survive reload.
+- **Ingestion or search** — supply a synthetic fixture with a known answer. Check the cited passage, a question with no answer, duplicate handling and recovery after interruption.
+- **Storage** — synchronize changed Convex functions to a private staging project. Verify that a failed rebuild preserves the previous searchable index.
+- **Delivery** — record the revision, environment, commands and results in the pull request. Use the [release record](docs/engagement/STATUS.md) for verified milestones and the [production plan](docs/engagement/PRODUCTION_PLAN.md) for outstanding acceptance criteria.
